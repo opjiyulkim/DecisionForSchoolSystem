@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""data/ 의 원본을 웹앱이 읽는 assets/data/*.json 으로 바꿉니다. 사용법: python3 scripts/build_data.py"""
+import csv, json, re, unicodedata
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC, OUT = ROOT / "data", ROOT / "assets" / "data"
+load = lambda n: json.loads((SRC / n).read_text(encoding="utf-8"))
+key = lambda s: unicodedata.normalize("NFKC", re.sub(r"\s", "", s)).upper()
+
+# ---------- 과목 ----------
+subjects = [s for s in load("subjects.json") if "제2외국어" not in s["name"]]
+for lang, area in [("독일어", "독일어권"), ("프랑스어", "프랑스어권"), ("스페인어", "스페인어권"), ("중국어", "중국"),
+                   ("일본어", "일본"), ("러시아어", "러시아"), ("아랍어", "아랍"), ("베트남어", "베트남")]:
+    for name, typ, page in [(lang, "일반", "138~139"), (f"{lang} 회화", "진로", "140~141"),
+                            (f"심화 {lang}", "진로", "140~141"), (f"{area} 문화", "융합", "142~143")]:
+        subjects.append(dict(name=name, group="제2외국어/한문", type=typ, page=page))
+for name, group in [("한국사1", "사회"), ("한국사2", "사회"), ("통합사회1", "사회"), ("통합사회2", "사회"),
+                    ("통합과학1", "과학"), ("통합과학2", "과학"), ("과학탐구실험1", "과학"), ("과학탐구실험2", "과학"),
+                    ("공통국어1", "국어"), ("공통국어2", "국어"), ("공통수학1", "수학"), ("공통수학2", "수학"),
+                    ("공통영어1", "영어"), ("공통영어2", "영어")]:
+    subjects.append(dict(name=name, group=group, type="공통", page="17"))
+SID = {key(s["name"]): i for i, s in enumerate(subjects)}
+
+LONGEST = sorted(SID, key=len, reverse=True)
+
+# ---------- 시간표 과목명 정리 ----------
+EXAM = re.compile(r"^([\d,]+학년\s*)?(전국연합)?(학력평가|모의고사|모의평가|평가)(\([^)]*\))?")
+JUNK = re.compile(r"여행|기념일|체험|학력평가|모의고사|자기주도|주도 ?활동|수련|체육대회|한마당|자치|자율|동아리|진로활동|봉사|개교|"
+                  r"축제|방학|휴업|시험|고사|행사|졸업|입학|종례|조회|상담|공강|자습|SLA|독서시간|캠프|발표회|연수|보강|미정|특강|창체|활동 시간|^\W*$|^.$")
+
+
+def clean(raw):
+    """시간표에 적힌 이름 -> (과목 번호, None) 또는 (None, 기타 이름)"""
+    n = re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", raw).strip()
+    n = EXAM.sub("", n)
+    n = re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", n).strip()
+    k = key(n)
+    half = len(k) // 2
+    for c in (k, k[:half] if k[:half] * 2 == k else "", re.sub(r"[A-Z]?\d*(반)?$", "", k), re.sub(r"[-_(].*$", "", k)):
+        if c in SID:
+            return SID[c], None
+    for c in LONGEST:  # "경제F경제", "지구과학지구과학-D타임"처럼 뒤에 분반 표시가 붙은 이름
+        if k.startswith(c) and re.match(r"[A-HJ-Z\d(-]|" + re.escape(c) + r"[-A-Z\d]", k[len(c):]):
+            return SID[c], None
+    return None, None if (not n or JUNK.search(n)) else re.sub(r"^\*\s*", "", n)
+
+
+schools, unknown = [], Counter()
+with open(SRC / "neis_2026_grade2.csv", encoding="utf-8-sig", newline="") as f:
+    rows = list(csv.reader(f))[1:]
+for office, name, code, _, kind, found, addr, s1, s2 in rows:
+    sems, etc = [], []
+    for s in (s1, s2):
+        ids, others = set(), []
+        for raw in s.split("|"):
+            i, o = clean(raw)
+            if i is not None:
+                ids.add(i)
+            elif o and o not in others:
+                others.append(o)
+                unknown[o] += 1
+        sems.append(sorted(ids))
+        etc.append(others[:20])
+    if any(sems) or any(etc):
+        schools.append([name, addr, kind, code, sems[0], sems[1], etc[0], etc[1]])
+schools.sort(key=lambda s: (s[0], s[1]))
+
+# ---------- 서울대 ----------
+snu, common = {}, {}
+with open(SRC / "snu_2028.csv", encoding="utf-8-sig", newline="") as f:
+    for r in csv.DictReader(f):
+        n = int(r["최소 과목 수"])
+        if r["유형"] == "①":
+            req = dict(label="제2외국어/한문 1과목 이상", group="제2외국어/한문", min=1)
+        elif n == 0:
+            req = None
+        else:
+            names = r["대상 과목"].split("|")
+            label = r["권장 조건"]
+            if r["선택 유형"] == "일반 선택":
+                label = " 또는 ".join(names) + " (일반 선택, 우선 이수)"
+            req = dict(label=label, items=names, min=n)
+            if "의과대학" == r["단과대학"] and n == 3:
+                req["must"] = ["세포와 물질대사", "생물의 유전"]
+        k = (r["단과대학"], r["모집단위"])
+        (common if k[1] == "(전체)" else snu).setdefault(k, [])
+        if req:
+            (common if k[1] == "(전체)" else snu)[k].append(req)
+units = []
+for (col, _), reqs in common.items():
+    special = [k for k in snu if k[0] == col]
+    for k in special:
+        units.append(dict(name=f"{col} {k[1]}", reqs=snu.pop(k) + reqs))
+    units.append(dict(name=col + (" (그 밖의 모집단위)" if special else ""), reqs=reqs))
+units += [dict(name=f"{c} {u}", reqs=q) for (c, u), q in snu.items()]
+units.sort(key=lambda u: u["name"])
+
+OUT.mkdir(parents=True, exist_ok=True)
+dump = lambda n, o: (OUT / n).write_text(json.dumps(o, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+dump("schools.json", dict(year=2026, schools=schools))
+dump("reference.json", dict(subjects=subjects, departments=load("departments.json"), snu=units, universities=load("universities.json")))
+if __name__ == "__main__":
+    print("학교", len(schools), "| 과목", len(subjects), "| 서울대", len(units), "| 대학", len(load("universities.json")))
+    print("기타 상위:", unknown.most_common(60))

@@ -4,6 +4,8 @@ import csv, json, re, unicodedata
 from collections import Counter
 from pathlib import Path
 
+from univ_requirements import related, requirements
+
 ROOT = Path(__file__).resolve().parent.parent
 SRC, OUT = ROOT / "data", ROOT / "assets" / "data"
 load = lambda n: json.loads((SRC / n).read_text(encoding="utf-8"))
@@ -97,10 +99,30 @@ for (col, _), reqs in common.items():
 units += [dict(name=f"{c} {u}", reqs=q) for (c, u), q in snu.items()]
 units.sort(key=lambda u: u["name"])
 
+# ---------- 대학별 권장과목 ----------
+# 검증본(univ_2028.csv)에 있는 대학은 그 자료를 쓰고, 나머지는 안내서 부록(universities.json)을 씁니다.
+departments = load("departments.json")
+names = [d["name"] for d in departments]
+verified = []
+with open(SRC / "univ_2028.csv", encoding="utf-8-sig", newline="") as f:
+    for r in csv.DictReader(f):
+        if r["대학"] == "서울대":  # snu_2028.csv 사용
+            continue
+        u = dict(univ=r["대학"], major=r["모집단위"], depts=related(r["모집단위"], names), reqs=requirements(r), source=r["근거 자료"])
+        if r["확인 상태"] != "공식 원문 확인":
+            u["recheck"] = True
+        if r["확인 상태"] == "권장과목표 미확인":
+            u["unknown"] = True
+        if r["대학"] == "경희대" and u["reqs"]:
+            u["note"] = "핵심과목은 중요하게, 권장과목은 종합적으로 고려해 긍정 평가해요. 정시 수능·학생부형에는 수학·과학 이수 가점이 있어요."
+        verified.append(u)
+covered = {u["univ"] for u in verified}
+universities = verified + [u for u in load("universities.json") if u["univ"] not in covered]
+
 OUT.mkdir(parents=True, exist_ok=True)
 dump = lambda n, o: (OUT / n).write_text(json.dumps(o, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 dump("schools.json", dict(year=2026, schools=schools))
-dump("reference.json", dict(subjects=subjects, departments=load("departments.json"), snu=units, universities=load("universities.json")))
+dump("reference.json", dict(subjects=subjects, departments=departments, snu=units, universities=universities))
 if __name__ == "__main__":
-    print("학교", len(schools), "| 과목", len(subjects), "| 서울대", len(units), "| 대학", len(load("universities.json")))
+    print("학교", len(schools), "| 과목", len(subjects), "| 서울대", len(units), "| 대학", len(universities))
     print("기타 상위:", unknown.most_common(60))

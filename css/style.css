@@ -78,6 +78,7 @@ h2 { font-size: 1.36rem; letter-spacing: -.02em; margin: 0; line-height: 1.35; }
 .req li { padding: 11px 0; border-top: 1px solid #e9edf4; }
 .req .row { display: flex; gap: 10px; justify-content: space-between; align-items: start; }
 .req b { font-weight: 650; }
+.lv { font-weight: 500; color: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; margin-right: 2px; white-space: nowrap; }
 .st { flex: none; font-size: .84rem; font-weight: 700; border-radius: 6px; padding: 3px 8px; white-space: nowrap; }
 .st.done { background: var(--ok-bg); color: var(--ok); } .st.open { background: var(--blue-bg); color: #1a4fb3; } .st.check { background: var(--warn-bg); color: var(--warn); }
 .req p, .target > p { margin: 3px 0 0; color: var(--soft); font-size: .92rem; }

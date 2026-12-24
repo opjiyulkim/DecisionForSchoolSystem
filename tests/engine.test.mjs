@@ -66,7 +66,7 @@ test("자동 담기는 직접 담은 과목을 유지하고 두 번 눌러도 �
 test("모든 일반고 × 학과 몇 개: 중복 없이, 시간표에 있는 학기에만 담긴다", () => {
   for (const s of m.schools.filter((x) => x[2] === "일반고")) {
     const offer = E.schoolOffer(m, s);
-    for (const [d, t] of [["의예과", "서울대:의과대학"], ["경영학과", "서울대:경영대학"], ["물리학과", "경희대:물리"]]) {
+    for (const [d, t] of [["의예과", "서울대:의과대학"], ["경영학과", "서울대:경영대학"], ["물리학과", "경희대:물리학과"]]) {
       const recs = E.recommend(m, { offer, dept: dept(d), targets: [target(t)] });
       const plan = E.autoFill(m, recs, offer, empty());
       const all = E.TERMS.flatMap((x) => plan[x]);
@@ -84,7 +84,7 @@ test("순서가 뒤집히면 알려 준다", () => {
 });
 
 test("주소에 저장한 계획을 그대로 되살린다", () => {
-  const st = { school: "7150364", dept: "의예과", targets: ["서울대:의과대학"], plan: { "2-1": ["대수", "영어Ⅰ"], "2-2": [], 3: ["미적분Ⅱ"] } };
+  const st = { school: "7150364", dept: "의예과", targets: ["서울대:의과대학"], plan: { "2-1": ["대수", "영어Ⅰ"], "2-2": [], 3: ["미적분Ⅱ"] }, auto: ["대수"] };
   assert.deepEqual(E.decodeState(E.encodeState(st)), st);
 });
 
@@ -102,4 +102,51 @@ test("조사와 추천 상한", () => {
   assert.equal(E.josa("대수", "을/를"), "「대수」를");
   assert.equal(E.josa("미적분Ⅰ", "이/가"), "「미적분Ⅰ」이");
   assert.equal(E.josa("미적분Ⅱ", "이/가"), "「미적분Ⅱ」가");
+});
+
+test("학과를 바꾸면 추천으로 담은 과목만 빠지고 직접 담은 과목은 남는다", () => {
+  const offer = offerOf("화명고");
+  const mine = { ...empty(), "2-1": ["일본어"] };
+  const before = E.autoFill(m, E.recommend(m, { offer, dept: dept("기계공학과") }), offer, mine);
+  const auto = [...E.planned(before)].filter((n) => n !== "일본어");
+  assert.ok(auto.includes("물리학"));
+  const left = E.dropAuto(before, auto);
+  assert.deepEqual(left, mine);
+  const recs = E.recommend(m, { offer, dept: dept("국어국문학과") });
+  const after = E.autoFill(m, recs, offer, left);
+  const fresh = E.autoFill(m, recs, offer, mine);
+  assert.deepEqual(after, fresh);
+  assert.ok(!E.planned(after).has("물리학") && after["3"].includes("독서와 작문"));
+});
+
+test("예전에 저장한 주소(자동 담기 기록 없음)도 열린다", () => {
+  const st = E.decodeState("s=7150364&d=" + encodeURIComponent("의예과") + "&p2-1=" + encodeURIComponent("대수"));
+  assert.deepEqual(st.auto, []);
+  assert.deepEqual(st.plan["2-1"], ["대수"]);
+});
+
+test("'이 중 몇 과목' 조건을 전부로 보지 않는다", () => {
+  const offer = offerOf("화명고");
+  const state = (id, list) => E.evaluate(m, target(id), offer, { ...empty(), 3: list }).map((r) => r.state === "done");
+  assert.deepEqual(state("부산대:경영학과", ["확률과 통계"]), [true]);
+  assert.deepEqual(state("부산대:기계공학부", ["기하", "물리학", "화학", "역학과 에너지"]), [true, true]);
+  assert.deepEqual(state("부산대:기계공학부", ["기하", "물리학", "화학"]), [true, false]);
+  assert.deepEqual(state("서울시립대:화학공학과", ["미적분Ⅱ", "물리학", "화학", "역학과 에너지", "물질과 에너지"]), [true, true, true]);
+  assert.deepEqual(state("서울시립대:국제관계학과", ["경제", "정치", "세계사", "영어Ⅰ"]), [true, false]);
+  assert.deepEqual(state("고려대:물리학과", ["미적분Ⅱ", "역학과 에너지", "전자기와 양자"]), [true, true]);
+  assert.deepEqual(state("중앙대:생명과학과", ["미적분Ⅱ", "생명과학", "화학", "생물의 유전", "세포와 물질대사"]), [true, true, true]);
+});
+
+test("권장과목이 없는 곳과 자료를 확인하지 못한 곳을 구분한다", () => {
+  for (const id of ["서울시립대:철학과", "서울시립대:경영학부", "성균관대:전체 모집단위", "연세대:간호대학"]) {
+    assert.deepEqual(target(id).reqs, [], id);
+    assert.ok(!target(id).unknown, id);
+  }
+  assert.ok(target("KAIST:전체 모집단위").unknown);
+});
+
+test("대학·모집단위가 겹치지 않고, 조건이 있어야 할 곳이 비어 있지 않다", () => {
+  assert.equal(new Set(T.map((t) => t.id)).size, T.length);
+  const free = ref.universities.filter((u) => u.reqs && !u.reqs.length).length;
+  assert.equal(free, 21); // 권장과목 없음 14곳 + 미확인 7곳
 });

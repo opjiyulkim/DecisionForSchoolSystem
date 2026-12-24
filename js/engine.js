@@ -105,12 +105,16 @@ export function relatedSubjects(model, dept, offer) {
 const inGroup = (model, group, extra) =>
   model.ref.subjects.filter((s) => s.group === group && s.type !== "공통" && (!extra || extra(s))).map((s) => s.name);
 
+// "제2외국어", "제2외국어/한문", "한문"이라고만 적힌 권장
+const languages = (model, text) =>
+  inGroup(model, "제2외국어/한문", (s) => (text === "한문" ? s.name.includes("한문") : text.includes("한문") || !s.name.includes("한문")));
+
 /** 대학 표의 한 칸을 "이 중 min과목" 조건으로 바꿉니다. fixed=false 면 대학이 과목 수를 정하지 않은 영역 권장입니다. */
 export function requirementsOf(model, target) {
-  if (target.kind === "snu") {
+  if (target.reqs) {
     return target.reqs.map((r) => ({
-      label: r.label, min: r.min, must: r.must || [], fixed: true,
-      items: r.group ? inGroup(model, r.group) : r.items,
+      label: r.label, min: r.min, must: r.must || [], fixed: r.fixed ?? true, level: r.level || "",
+      items: r.group ? inGroup(model, r.group) : r.area ? AREA[r.area] : r.lang ? languages(model, r.lang) : r.items,
     }));
   }
   const out = [];
@@ -118,7 +122,7 @@ export function requirementsOf(model, target) {
     if (c.group) out.push({ label: `${c.group} 교과`, min: 1, must: [], fixed: false, items: inGroup(model, c.group) });
     else if (c.etc) {
       const items = c.etc.startsWith("제2외국어") || c.etc === "한문"
-        ? inGroup(model, "제2외국어/한문", (s) => (c.etc === "한문" ? s.name.includes("한문") : c.etc.includes("한문") || !s.name.includes("한문")))
+        ? languages(model, c.etc)
         : c.etc.startsWith("기술") ? inGroup(model, "기술·가정/정보")
           : [...inGroup(model, "교양"), ...(c.etc.includes("한문") ? inGroup(model, "제2외국어/한문", (s) => s.name.includes("한문")) : [])];
       out.push({ label: c.etc, min: 1, must: [], fixed: false, items });
@@ -158,12 +162,13 @@ export function recommend(model, { offer, dept, targets = [] }) {
   for (const n of related) add(n, 3, `${dept.name} 관련 과목`);
   for (const t of targets) {
     for (const r of requirementsOf(model, t)) {
+      const full = r.level === "권장" ? 5 : 8; // 핵심/권장을 나눈 대학은 권장과목을 조금 약하게
       if (!r.fixed) {
         // 영역만 권장한 경우 과목을 특정하지 않으므로, 이미 관련 있는 과목에만 이유를 덧붙입니다.
         for (const n of r.items) if (map.has(n)) add(n, 1, `${t.name} 권장: ${r.label}`);
         continue;
       }
-      if (r.min >= r.items.length) for (const n of r.items) add(n, 8, `${t.name} 권장: ${n}`);
+      if (r.min >= r.items.length) for (const n of r.items) add(n, full, `${t.name} 권장: ${n}`);
       else {
         for (const n of r.must) add(n, 8, `${t.name} 권장: ${n} 포함`);
         const pool = r.items.filter((n) => !r.must.includes(n));
@@ -221,6 +226,12 @@ export function autoFill(model, recs, offer, plan) {
   };
   for (const r of recs) if (r.score >= 3) place(r, []);
   return next;
+}
+
+/** 추천으로 담았던 과목만 뺍니다. 직접 담은 과목은 남습니다. */
+export function dropAuto(plan, auto) {
+  const gone = new Set(auto);
+  return Object.fromEntries(TERMS.map((t) => [t, (plan[t] || []).filter((n) => !gone.has(n))]));
 }
 
 /** 「과목」 뒤에 받침에 맞는 조사를 붙입니다. josa("물리학", "을/를") → 「물리학」을 */
@@ -290,16 +301,17 @@ export function encodeState(st) {
   if (st.dept) p.set("d", st.dept);
   if (st.targets?.length) p.set("u", st.targets.join("|"));
   for (const t of TERMS) if (st.plan?.[t]?.length) p.set("p" + t, st.plan[t].join("|"));
+  if (st.auto?.length) p.set("a", st.auto.join("|"));
   return p.toString();
 }
 export function decodeState(str) {
   const p = new URLSearchParams(str);
   const list = (k) => (p.get(k) || "").split("|").filter(Boolean);
-  return { school: p.get("s") || "", dept: p.get("d") || "", targets: list("u"), plan: Object.fromEntries(TERMS.map((t) => [t, list("p" + t)])) };
+  return { school: p.get("s") || "", dept: p.get("d") || "", targets: list("u"), plan: Object.fromEntries(TERMS.map((t) => [t, list("p" + t)])), auto: list("a") };
 }
 export function allTargets(ref) {
   return [
     ...ref.snu.map((u) => ({ kind: "snu", id: `서울대:${u.name}`, name: `서울대 ${u.name}`, reqs: u.reqs })),
-    ...ref.universities.map((u) => ({ kind: "univ", id: `${u.univ}:${u.major}`, name: `${u.univ} ${u.major}`, dept: u.dept, star: u.star, page: u.page, cells: u.cells })),
+    ...ref.universities.map((u) => ({ kind: "univ", id: `${u.univ}:${u.major}`, name: `${u.univ} ${u.major}`, depts: u.depts || [u.dept], star: u.star, page: u.page, cells: u.cells, reqs: u.reqs, source: u.source, recheck: u.recheck, unknown: u.unknown, note: u.note })),
   ];
 }

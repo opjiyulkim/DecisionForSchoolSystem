@@ -7,12 +7,17 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const color = (group) => `var(--g${E.GROUPS.indexOf(group)})`;
 
 let model, targets, st = E.decodeState(""), offer = null, dept = null, chosen = [], tab = null;
+let keptTargets = false; // 학과를 바꿨는데 전에 고른 대학이 남아 있는지
+const emptyPlan = () => ({ "2-1": [], "2-2": [], 3: [] });
 const opened = new Set();
 
 function restore(text) {
   st = E.decodeState(text);
   const ok = (n) => model.byName.has(n);
   for (const t of E.TERMS) st.plan[t] = st.plan[t].filter(ok);
+  const inPlan = E.planned(st.plan);
+  st.auto = st.auto.filter((n) => inPlan.has(n));
+  keptTargets = false;
   const school = model.schools.find((s) => s[3] === st.school);
   if (!school) st.school = "";
   if (!model.ref.departments.some((d) => d.name === st.dept)) st.dept = "";
@@ -33,6 +38,18 @@ function sync(save = true) {
     try { localStorage.setItem(KEY, text); } catch { /* 저장소를 못 쓰는 환경 */ }
   }
   render();
+}
+
+// 학과를 바꾸면 이전 학과 추천으로 담은 과목은 빼고, 직접 담은 과목은 남깁니다.
+function setDept(name) {
+  if (st.dept !== name) {
+    st.plan = E.dropAuto(st.plan, st.auto);
+    st.auto = [];
+    keptTargets = !!name && !!st.dept && st.targets.length > 0;
+  }
+  st.dept = name;
+  tab = null;
+  sync();
 }
 
 // ---------- 검색 입력 ----------
@@ -93,7 +110,7 @@ function combos() {
     },
     pick: (x, input) => {
       input.value = x.s[0];
-      if (st.school !== x.s[3]) { st.school = x.s[3]; st.plan = { "2-1": [], "2-2": [], 3: [] }; opened.clear(); }
+      if (st.school !== x.s[3]) { st.school = x.s[3]; st.plan = emptyPlan(); st.auto = []; opened.clear(); }
       sync();
     },
     clear: () => { st.school = ""; sync(); },
@@ -107,14 +124,14 @@ function combos() {
       }
       return out.length ? out : [{ none: "꼭 맞는 학과가 없어요. 비슷한 학과로 찾아보세요. (예: AI학과 → 컴퓨터)" }];
     },
-    pick: (x, input) => { input.value = x.d.name; st.dept = x.d.name; tab = null; sync(); },
-    clear: () => { st.dept = ""; sync(); },
+    pick: (x, input) => { input.value = x.d.name; setDept(x.d.name); },
+    clear: () => setDept(""),
   });
   combo("#c-target", {
     search: (q) => {
       if (st.targets.length >= 3) return [{ none: "3곳까지 견줄 수 있어요. 고른 대학을 하나 빼고 추가하세요." }];
       const rest = targets.filter((t) => !st.targets.includes(t.id) && matches(t.name, q));
-      const near = rest.filter((t) => st.dept && t.dept === st.dept), other = rest.filter((t) => !near.includes(t));
+      const near = rest.filter((t) => st.dept && t.depts?.includes(st.dept)), other = rest.filter((t) => !near.includes(t));
       const li = (t) => ({ text: t.name, t });
       const snu = other.filter((t) => t.kind === "snu"), un = other.filter((t) => t.kind !== "snu");
       const out = [];
@@ -123,7 +140,7 @@ function combos() {
       if (un.length) out.push({ head: "다른 대학의 대표 모집단위" }, ...un.map(li));
       return out.length ? out : [{ none: "이 대학·학과의 권장과목 자료가 없어요. 대학 입학처에서 확인해 주세요." }];
     },
-    pick: (x, input) => { input.value = ""; st.targets.push(x.t.id); sync(); },
+    pick: (x, input) => { input.value = ""; st.targets.push(x.t.id); keptTargets = false; sync(); },
   });
 }
 
@@ -185,12 +202,14 @@ function board(recs) {
   const hint = dept
     ? "왼쪽 띠 색은 교과를 나타내요. 과목 이름을 누르면 설명과 추천 이유가 나와요."
     : "희망 학과를 고르면 관련 과목을 골라 추천해 드려요.";
+  const still = keptTargets ? chosen.filter((t) => E.requirementsOf(model, t).length) : [];
+  const kept = still.length ? `<p class="note">견주어 볼 대학 ${still.map((t) => esc(t.name)).join(", ")}의 권장과목도 추천에 들어 있어요. 이제 필요 없으면 위에서 빼 주세요.</p>` : "";
   const voc = offer.kind === "특성화고" ? `<p class="note">특성화고는 전문교과 비중이 커서, 이 추천은 보통교과 중심으로만 봐 주세요.</p>` : "";
   const gap = offer.missing.length ? `<p class="note">이 학교는 나이스에 ${offer.missing.join("·")}학기 시간표가 올라와 있지 않아요. 그 학기에 열리는 과목이 추천의 3학년 칸에 나타날 수 있으니 학교 편제표와 함께 봐 주세요.</p>` : "";
   const etc = offer.etc.length ? `<p class="etc">그 밖에 시간표에 보이는 과목: ${esc(offer.etc.slice(0, 24).join(", "))}${offer.etc.length > 24 ? " 등" : ""}</p>` : "";
   return `<section id="sec-plan"><div class="sec-head"><div><h2>${esc(offer.name)} 학기별 과목 계획${dept ? ` — ${esc(dept.name)}` : ""}</h2><p>${hint}</p></div>
     <div class="acts">${good.length ? `<button type="button" class="btn main" data-fill data-f="fill">추천대로 담기</button>` : ""}${mine.size ? `<button type="button" class="btn" data-clear data-f="clear">비우기</button><button type="button" class="btn" data-copy data-f="copy">링크 복사</button><button type="button" class="btn" data-print>인쇄</button>` : ""}</div></div>
-    ${gap}${voc}<div class="board">${cols}</div>${etc}
+    ${kept}${gap}${voc}<div class="board">${cols}</div>${etc}
     ${warn.length ? `<ul class="warns">${warn.map((w) => `<li>${esc(w.text)}</li>`).join("")}</ul>` : ""}</section>`;
 }
 
@@ -207,10 +226,13 @@ function compare() {
       else if (r.state === "open") msg = many ? `2학년에 열리는 과목: ${r.open.join(", ")}` : `${r.open.map((n) => offer.terms(n).map((x) => E.TERM_LABEL[x]).join("·")).join("")}에 열려요.`;
       else msg = `${r.open.length && many ? `2학년에 열리는 과목: ${r.open.join(", ")}. ` : ""}${r.fixed && many ? `${r.lack}과목이 더 필요해요. ` : ""}2학년 시간표에 없어서 3학년 개설 여부를 학교에 확인해야 해요.`;
       if (r.fixed && many && r.state !== "done" && r.got.length) msg = `지금 ${r.got.length}과목 담음. ${msg}`;
-      return `<li><div class="row"><b>${esc(r.label)}</b><span class="st ${r.state}">${LABEL[r.state]}</span></div>${msg ? `<p>${esc(msg)}</p>` : ""}</li>`;
+      return `<li><div class="row"><b>${r.level ? `<small class="lv">${r.level}</small> ` : ""}${esc(r.label)}</b><span class="st ${r.state}">${LABEL[r.state]}</span></div>${msg ? `<p>${esc(msg)}</p>` : ""}</li>`;
     }).join("");
-    const foot = t.kind === "univ" ? `<p>${t.star ? "이 대학은 일반 선택을 먼저 듣고 진로·적성에 맞춰 이수하도록 권장해요. " : ""}선택 과목 안내서 ${t.page}쪽</p>` : "";
-    return `<article class="target"><h3>${esc(t.name)}</h3>${rows.length ? `<ul class="req">${list}</ul>` : `<p>따로 정한 권장과목이 없어요. 진로와 적성에 맞게 고르면 돼요.</p>`}${foot}</article>`;
+    const foot = t.kind !== "univ" ? "" : t.source
+      ? `<p>${t.note ? `${esc(t.note)} ` : ""}${t.recheck && !t.unknown ? "입학처의 최신 안내를 다시 확인하세요. " : ""}근거: ${esc(t.source)}</p>`
+      : `<p>${t.star ? "이 대학은 일반 선택을 먼저 듣고 진로·적성에 맞춰 이수하도록 권장해요. " : ""}안내서의 요약표라서 "이 중 몇 과목" 같은 조건은 빠져 있을 수 있어요. 입학처에서 확인하세요. 선택 과목 안내서 ${t.page}쪽</p>`;
+    const none = t.unknown ? "공식 권장과목표를 확인하지 못했어요. 권장과목이 없다는 뜻은 아니니 입학처에서 확인하세요." : "따로 정한 권장과목이 없어요. 진로와 적성에 맞게 고르면 돼요.";
+    return `<article class="target"><h3>${esc(t.name)}</h3>${rows.length ? `<ul class="req">${list}</ul>` : `<p>${none}</p>`}${foot}</article>`;
   }).join("");
   return `<section id="sec-univ"><div class="sec-head"><div><h2>대학 권장과목과 견주기</h2><p>2028학년도 기준이에요. 권장과목은 지원 자격이 아니고, 들었다고 합격이 보장되지도 않아요.</p></div></div><div class="targets">${cards}</div></section>`;
 }
@@ -274,7 +296,8 @@ function notes() {
     <p><a class="btn" href="${BOT}" target="_blank" rel="noopener">AI 챗봇에게 이어서 묻기</a></p>
     <h2>자료 출처</h2><ul>
     <li>개설 과목: <a href="https://open.neis.go.kr" target="_blank" rel="noopener">나이스 교육정보 개방 포털</a> 고등학교 시간표</li>
-    <li>학과별 관련 과목, 대학별 권장과목: 서울특별시교육청교육연구정보원 「2026학년도 입학생을 위한 2022 개정 교육과정 선택 과목 안내서」</li>
+    <li>대학별 권장과목: 연세대·고려대·한양대·중앙대·경희대·서울시립대·건국대·동국대·부산대는 대학 안내와 대입정보포털 어디가 자료(대학 카드에 근거 표시), 그 밖의 대학은 아래 안내서</li>
+    <li>학과별 관련 과목: 서울특별시교육청교육연구정보원 「2026학년도 입학생을 위한 2022 개정 교육과정 선택 과목 안내서」</li>
     <li>서울대 권장과목: 서울대학교 2028학년도 대학 신입학생 입학전형 안내</li></ul>
     <p>입력한 내용은 이 기기와 주소창에만 남고 서버로 보내지 않아요.</p>`;
 }
@@ -283,6 +306,7 @@ function notes() {
 function toggle(name, term) {
   const had = st.plan[term].includes(name);
   for (const t of E.TERMS) st.plan[t] = st.plan[t].filter((n) => n !== name);
+  st.auto = st.auto.filter((n) => n !== name); // 손댄 과목은 직접 고른 것으로 봅니다
   if (!had) st.plan[term].push(name);
   sync();
 }
@@ -295,14 +319,18 @@ document.addEventListener("click", async (e) => {
   if ("toggle" in d) { toggle(d.toggle, d.term); if (b.closest("dialog")) $("#detail").close(); }
   else if ("info" in d) info(d.info);
   else if ("close" in d) $("#detail").close();
-  else if ("fill" in d) { st.plan = E.autoFill(model, E.recommend(model, { offer, dept, targets: chosen }), offer, st.plan); sync(); }
-  else if ("clear" in d) { st.plan = { "2-1": [], "2-2": [], 3: [] }; sync(); }
+  else if ("fill" in d) {
+    const own = E.dropAuto(st.plan, st.auto), kept = E.planned(own);
+    st.plan = E.autoFill(model, E.recommend(model, { offer, dept, targets: chosen }), offer, own);
+    st.auto = [...E.planned(st.plan)].filter((n) => !kept.has(n));
+    sync();
+  } else if ("clear" in d) { st.plan = emptyPlan(); st.auto = []; sync(); }
   else if ("print" in d) print();
   else if ("tab" in d) { tab = d.tab; render(); }
-  else if ("untarget" in d) { st.targets = st.targets.filter((x) => x !== d.untarget); sync(); }
+  else if ("untarget" in d) { st.targets = st.targets.filter((x) => x !== d.untarget); keptTargets = false; sync(); }
   else if ("example" in d) {
     const s = E.searchSchools(model, "가락고")[0];
-    restore(E.encodeState({ school: s[3], dept: "기계공학과", targets: ["서울대:공과대학 기계공학부", "부산대:기계공학"] }));
+    restore(E.encodeState({ school: s[3], dept: "기계공학과", targets: ["서울대:공과대학 기계공학부", "부산대:기계공학부"] }));
     sync();
   } else if ("copy" in d) {
     try { await navigator.clipboard.writeText(location.href); b.textContent = "복사했어요"; } catch { b.textContent = "주소창의 주소를 복사해 주세요"; }

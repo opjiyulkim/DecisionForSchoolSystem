@@ -366,7 +366,7 @@ export function encodeState(st) {
   if (st.targets?.length) p.set("u", st.targets.join("|"));
   for (const t of TERMS) if (st.plan?.[t]?.length) p.set("p" + t, st.plan[t].join("|"));
   if (st.auto?.length) p.set("a", st.auto.join("|"));
-  if (planned(st.plan).size) p.set("v", "2");
+  if (st.plan && planned(st.plan).size) p.set("v", "2");
   for (const t of TERMS) {
     const r = st.rules?.[t];
     if (r) p.set("r" + t, [r.n.join(","), ...Object.entries(r.set).map(([k, v]) => `${v === "fix" ? "f" : v}${k}`)].join("|"));

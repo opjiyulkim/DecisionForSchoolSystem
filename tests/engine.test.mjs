@@ -207,3 +207,9 @@ test("예전 주소는 표시가 붙고, 새 주소는 붙지 않는다", () => 
   assert.ok(E.decodeState("p2-1=" + encodeURIComponent("대수")).old);
   assert.ok(!E.decodeState(E.encodeState({ plan: { ...empty(), "2-1": ["대수"] }, targets: [] })).old);
 });
+
+test("예시 버튼처럼 계획이 없는 상태도 주소로 바꿀 수 있다", () => {
+  const st = E.decodeState(E.encodeState({ school: "7150364", dept: "기계공학과", targets: [] }));
+  assert.deepEqual(st.plan, empty());
+  assert.ok(!st.old);
+});

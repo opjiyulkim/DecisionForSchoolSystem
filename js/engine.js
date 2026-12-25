@@ -231,7 +231,7 @@ export function checkRule(rule) {
   return rule.n.map((n, g) => {
     const size = members(rule, g).length;
     if (!size) return "과목을 넣어 주세요.";
-    if (!Number.isInteger(n) || n < 1) return "몇 과목을 고르는지 넣어 주세요.";
+    if (!Number.isInteger(n) || n < 1) return "몇 과목을 고르는지 숫자를 눌러 주세요.";
     return n > size ? `과목이 ${size}개뿐이라 ${n}과목을 고를 수 없어요.` : "";
   });
 }

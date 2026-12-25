@@ -17,6 +17,8 @@ npm test                      # 추천 로직 검사 (Node 20 이상, 설치할 
 
 `index.html`을 더블클릭해서 열면 브라우저 보안 정책 때문에 자료를 읽지 못합니다. 위처럼 서버로 여세요.
 
+디자인(`css/style.css`)을 고치면 `index.html`의 `?v=` 값도 바꾸세요. 예전 디자인 파일이 새 화면과 섞여 깨져 보이는 일을 막습니다.
+
 ## 자료 바꾸기
 
 `data/`의 원본을 고친 뒤 `python3 scripts/build_data.py`를 실행하면 `assets/data/`가 다시 만들어집니다.

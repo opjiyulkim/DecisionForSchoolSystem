@@ -163,6 +163,6 @@ dialog.wide[open] { display: flex; flex-direction: column; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 @media print {
   .tick i, .st, .note, .slots i, .term::before, .term::after { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  body { background: #fff; font-size: 11pt; } .top { background: none; padding: 0; } .bot, .setup, .acts, .tabs, .term .link, .ask, .more, .term details, #sec-map, .btn, .sub:not(.on) { display: none !important; }
+  body { background: #fff; font-size: 11pt; } .top { background: none; padding: 0; } .bot, .setup, .acts, .tabs, .term header .link, .ask, .more, .term details, #sec-map, .btn, .sub:not(.on) { display: none !important; }
   section { margin: 14pt 0; } .board { grid-template-columns: repeat(3, 1fr); } .target, .sub { break-inside: avoid; } .notes { margin-top: 10pt; padding: 8pt 0; }
 }

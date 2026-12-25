@@ -10,7 +10,7 @@ const T = E.allTargets(ref);
 const target = (id) => T.find((t) => t.id === id);
 const offerOf = (q) => E.schoolOffer(m, E.searchSchools(m, q)[0]);
 const dept = (n) => ref.departments.find((d) => d.name === n);
-const empty = () => ({ "2-1": [], "2-2": [], 3: [] });
+const empty = () => Object.fromEntries(E.TERMS.map((t) => [t, []]));
 // 학기마다 열리는 과목을 한 그룹에 모두 넣은 규칙
 const oneGroup = (offer, recs, n = [8, 8, 5]) => {
   const all = (list, k) => ({ n: [k], set: Object.fromEntries([...list].map((x) => [x, 0])) });
@@ -49,7 +49,7 @@ test("화명고 + 기계공학과 + 서울대 기계공학부", () => {
   assert.ok(plan["2-1"].includes("대수") && plan["2-1"].includes("물리학"));
   assert.ok(plan["2-2"].includes("미적분Ⅰ") && plan["2-2"].includes("기하"));
   assert.ok(plan["3"].includes("미적분Ⅱ"));
-  assert.ok(E.evaluate(m, t, offer, plan).every((r) => r.state === "done"));
+  assert.deepEqual(E.evaluate(m, t, offer, plan).map((r) => r.state), ["done", "later", "later"]); // 미적분Ⅱ·전자기와 양자는 3학년
 });
 
 test("의대는 세포와 물질대사·생물의 유전을 모두 요구한다", () => {
@@ -61,7 +61,7 @@ test("의대는 세포와 물질대사·생물의 유전을 모두 요구한다"
 test("자동 담기는 직접 담은 과목을 유지하고 두 번 눌러도 같다", () => {
   const offer = offerOf("가락고");
   const recs = E.recommend(m, { offer, dept: dept("컴퓨터공학과"), targets: [] });
-  const mine = { "2-1": ["중국어"], "2-2": [], 3: [] };
+  const mine = { ...empty(), "2-1": ["중국어"] };
   const a = E.autoFill(m, recs, offer, mine, oneGroup(offer, recs));
   assert.ok(a["2-1"].includes("중국어"));
   assert.deepEqual(E.autoFill(m, recs, offer, a, oneGroup(offer, recs)), a);
@@ -89,7 +89,7 @@ test("순서가 뒤집히면 알려 준다", () => {
 });
 
 test("주소에 저장한 계획을 그대로 되살린다", () => {
-  const st = { school: "7150364", dept: "의예과", targets: ["서울대:의과대학"], plan: { "2-1": ["대수", "영어Ⅰ"], "2-2": [], 3: ["미적분Ⅱ"] }, auto: ["대수"], rules: { "2-1": { n: [3, 1], set: { 문학: "fix", 일본어: 1 } } } };
+  const st = { school: "7150364", dept: "의예과", targets: ["서울대:의과대학"], plan: { ...empty(), "2-1": ["대수", "영어Ⅰ"], 3: ["미적분Ⅱ"] }, auto: ["대수"], rules: { "2-1": { n: [3, 1], set: { 문학: "fix", 일본어: 1 } } }, off: ["1-1", "1-2"], parked: {} };
   assert.deepEqual(E.decodeState(E.encodeState(st)), st);
 });
 
@@ -122,7 +122,7 @@ test("학과를 바꾸면 추천으로 담은 과목만 빠지고 직접 담은 
   const after = E.autoFill(m, recs, offer, left, oneGroup(offer, recs));
   const fresh = E.autoFill(m, recs, offer, mine, oneGroup(offer, recs));
   assert.deepEqual(after, fresh);
-  assert.ok(!E.planned(after).has("물리학") && after["3"].includes("독서와 작문"));
+  assert.ok(!E.planned(after).has("물리학") && after["3"].includes("한문"));
 });
 
 test("예전에 저장한 주소(자동 담기 기록 없음)도 열린다", () => {
@@ -133,7 +133,7 @@ test("예전에 저장한 주소(자동 담기 기록 없음)도 열린다", () 
 
 test("'이 중 몇 과목' 조건을 전부로 보지 않는다", () => {
   const offer = offerOf("화명고");
-  const state = (id, list) => E.evaluate(m, target(id), offer, { ...empty(), 3: list }).map((r) => r.state === "done");
+  const state = (id, list) => E.evaluate(m, target(id), offer, { ...empty(), 3: list }).map((r) => r.state === "done" || r.state === "later");
   assert.deepEqual(state("부산대:경영학과", ["확률과 통계"]), [true]);
   assert.deepEqual(state("부산대:기계공학부", ["기하", "물리학", "화학", "역학과 에너지"]), [true, true]);
   assert.deepEqual(state("부산대:기계공학부", ["기하", "물리학", "화학"]), [true, false]);
@@ -286,4 +286,58 @@ test("대학 검색은 단어 첫머리가 맞는 모집단위를 먼저 보여 
   assert.equal(first("서울대 화학부"), "서울대 자연과학대학 화학부");
   assert.equal(first("경희대 의예"), "경희대 의예과");
   assert.equal(first("부산대 기계"), "부산대 기계공학부");
+});
+
+test("3학년 과목으로 채운 조건은 확인이 필요하다고 구분한다", () => {
+  const offer = offerOf("낙동고"), t = target("서울대:공과대학 전기·정보공학부");
+  const rules = { 3: { n: [1], set: { 기하: "fix", 미적분Ⅱ: "fix", "전자기와 양자": 0, "화학 반응의 세계": 0 } } };
+  const state = (r) => E.evaluate(m, t, offer, E.withFixed({ ...empty(), "2-1": ["물리학"] }, r)).map((x) => x.state);
+  assert.deepEqual(state(rules).slice(0, 2), ["done", "later"]);
+  assert.deepEqual(state({ 3: { n: [1], set: { "전자기와 양자": 0 } } }).slice(0, 2), ["done", "check"]); // 그룹에 없으면 담긴 것이 아니다
+  const half = E.evaluate(m, t, offer, { ...empty(), 3: ["미적분Ⅱ"] })[1];
+  assert.deepEqual([half.state, half.got, half.lack], ["check", ["미적분Ⅱ"], 1]);
+});
+
+test("추천 정도가 같은 과목이 자리보다 많으면 임의로 담지 않고 후보로 보여 준다", () => {
+  const offer = offerOf("낙동고"), recs = E.recommend(m, { offer, dept: dept("전기공학과") });
+  const tech = ["기술·가정", "로봇과 공학세계", "창의 공학 설계", "지식 재산 일반", "정보", "인공지능 기초", "데이터 과학", "소프트웨어와 생활"];
+  const set = Object.fromEntries(["전자기와 양자", "화학 반응의 세계", ...tech].map((n) => [n, 0]));
+  const rules = { "2-1": { n: [2], set: { 물리학: 0, 화학: 0 } }, 3: { n: [3], set } };
+  const plan = E.autoFill(m, recs, offer, empty(), rules);
+  assert.deepEqual(plan[3].sort(), ["전자기와 양자", "화학 반응의 세계"].sort());
+  assert.deepEqual(E.candidates(m, recs, offer, plan, rules)[3][0].list, tech);
+  // 자리가 넉넉하면 모두 담는다
+  assert.equal(E.autoFill(m, recs, offer, empty(), { ...rules, 3: { n: [10], set } })[3].length, 10);
+});
+
+test("점수가 같으면 그 학과 모집단위들이 많이 권장하는 과목을 먼저 담는다", () => {
+  const offer = offerOf("낙동고"), order = E.recommend(m, { offer, dept: dept("기계공학과") }).map((r) => r.name);
+  assert.ok(order.indexOf("미적분Ⅱ") < order.indexOf("기술·가정"));
+  assert.ok(order.indexOf("기하") < order.indexOf("기술·가정"));
+});
+
+test("붙여넣은 편제표에서 과목 이름을 찾는다", () => {
+  const text = "진로\t고급 물리학\t4\t3\n일반 물리학 4 3\n진로\t미적분 Ⅱ\n영어2, 화학반응의 세계\n기술・가정\n공통국어1\n없는과목이름, 심화 영어 독해와 작문";
+  const { found, missed } = E.findSubjects(m, text);
+  assert.deepEqual(found.sort(), ["고급 물리학", "물리학", "미적분Ⅱ", "영어Ⅱ", "화학 반응의 세계", "기술·가정", "심화 영어 독해와 작문"].sort());
+  assert.ok(missed.includes("없는과목이름"));
+  assert.deepEqual(E.findSubjects(m, "고급 물리학").found, ["고급 물리학"]);
+});
+
+test("1학년은 처음에 꺼져 있고, 1학년 그룹이나 과목이 있는 주소는 켜진 채로 열린다", () => {
+  assert.deepEqual(E.decodeState("").off, ["1-1", "1-2"]);
+  const st = { plan: { ...empty(), "1-2": ["정보"] }, targets: [], rules: { "1-2": { n: [1], set: { 정보: 0, "기술·가정": 0, 대수: "fix" } } }, off: ["1-1", "3"], parked: { 3: { rule: { n: [1], set: { 기하: 0 } }, plan: ["기하"], auto: ["기하"] } } };
+  const back = E.decodeState(E.encodeState(st));
+  assert.deepEqual([back.off, back.rules, back.parked, back.plan], [st.off, st.rules, st.parked, st.plan]);
+  const share = E.decodeShare(m, E.encodeShare("9010081", st.rules));
+  assert.deepEqual(tidy(share.rules), tidy(st.rules));
+});
+
+test("1학년 그룹에 넣은 과목을 추천하고 앞 과목으로 인정한다", () => {
+  const offer = offerOf("거창대성고"), d = dept("기계공학과");
+  const rules = { "1-2": { n: [1], set: { 대수: 0, 정보: 0 } }, "2-1": { n: [1], set: { 미적분Ⅰ: 0, 문학: "fix" } } };
+  const plan = E.autoFill(m, E.recommend(m, { offer, dept: d, rules }), offer, empty(), rules);
+  assert.deepEqual([plan["1-2"], plan["2-1"]], [["대수"], ["미적분Ⅰ"]]);
+  assert.deepEqual(E.warnings(m, plan, offer, rules), []);
+  assert.ok(E.warnings(m, { ...plan, "1-2": ["정보"] }, offer, rules).some((w) => w.text.includes("「대수」"))); // 그룹에 있는데 안 고름
 });

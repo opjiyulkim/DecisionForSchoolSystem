@@ -4,7 +4,7 @@ import csv, json, re, unicodedata
 from collections import Counter
 from pathlib import Path
 
-from univ_requirements import related, requirements
+from univ_requirements import areas, related, requirements
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC, OUT = ROOT / "data", ROOT / "assets" / "data"
@@ -108,7 +108,7 @@ with open(SRC / "univ_2028.csv", encoding="utf-8-sig", newline="") as f:
     for r in csv.DictReader(f):
         if r["대학"] == "서울대":  # snu_2028.csv 사용
             continue
-        u = dict(univ=r["대학"], major=r["모집단위"], depts=related(r["모집단위"], names), reqs=requirements(r), source=r["근거 자료"])
+        u = dict(univ=r["대학"], major=r["모집단위"], depts=related(r["모집단위"], names), areas=areas(r["모집단위"]), reqs=requirements(r), source=r["근거 자료"])
         if r["확인 상태"] != "공식 원문 확인":
             u["recheck"] = True
         if r["확인 상태"] == "권장과목표 미확인":
@@ -116,6 +116,8 @@ with open(SRC / "univ_2028.csv", encoding="utf-8-sig", newline="") as f:
         if r["대학"] == "경희대" and u["reqs"]:
             u["note"] = "핵심과목은 중요하게, 권장과목은 종합적으로 고려해 긍정 평가해요. 정시 수능·학생부형에는 수학·과학 이수 가점이 있어요."
         verified.append(u)
+for u in units:
+    u["depts"], u["areas"] = related(u["name"], names), areas(u["name"])
 covered = {u["univ"] for u in verified}
 universities = verified + [u for u in load("universities.json") if u["univ"] not in covered]
 

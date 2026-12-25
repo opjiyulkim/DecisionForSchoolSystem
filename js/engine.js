@@ -3,7 +3,6 @@
 export const TERMS = ["2-1", "2-2", "3"];
 export const TERM_LABEL = { 1: "1학년", "2-1": "2학년 1학기", "2-2": "2학년 2학기", 3: "3학년" };
 export const GROUPS = ["국어", "수학", "영어", "사회", "과학", "기술·가정/정보", "제2외국어/한문", "교양", "체육", "예술"];
-const TERM_CAP = { "2-1": 8, "2-2": 8, 3: 5 };
 
 // [먼저, 다음] — 일반적인 학습 순서. 법으로 정해진 선이수 조건이 아닙니다.
 const EDGES = [
@@ -149,6 +148,12 @@ export function evaluate(model, target, offer, plan) {
   });
 }
 
+/** 2학년 시간표에는 없지만 다음 과목이 2학년에 열려서 1학년에 이미 배웠을 만한 과목 */
+export function likelyTaken(model, offer, name) {
+  if (offer.missing.length || offer.has(name) || !STRICT.has(model.byName.get(name)?.group)) return false;
+  return model.after(name).some((n) => offer.has(n) || likelyTaken(model, offer, n));
+}
+
 export function recommend(model, { offer, dept, targets = [] }) {
   const map = new Map();
   const add = (name, score, reason) => {
@@ -189,43 +194,92 @@ export function recommend(model, { offer, dept, targets = [] }) {
     const n = queue.shift();
     if (!STRICT.has(model.byName.get(n)?.group)) continue;
     for (const p of model.before(n)) {
-      if (!model.byName.has(p)) continue;
+      if (!model.byName.has(p) || likelyTaken(model, offer, p)) continue;
       const strong = map.get(n).score >= 8 ? 5 : 1;
       add(p, strong, `「${n}」의 앞 단계`);
       if (!seen.has(p)) { seen.add(p); queue.push(p); }
     }
   }
+  // 점수가 같으면 그 학과가 많이 권하는 교과를 먼저 (고를 수 있는 수가 정해져 있어서 순서가 중요합니다)
+  const weight = {};
+  for (const n of related) { const g = model.byName.get(n).group; weight[g] = (weight[g] || 0) + 1; }
   return [...map.values()]
+    .filter((x) => !likelyTaken(model, offer, x.name))
     .map((x) => ({ ...x, subject: model.byName.get(x.name), terms: offer.terms(x.name) }))
-    .sort((a, b) => b.score - a.score || model.ref.subjects.indexOf(a.subject) - model.ref.subjects.indexOf(b.subject));
+    .sort((a, b) => b.score - a.score || (weight[b.subject.group] || 0) - (weight[a.subject.group] || 0) || model.ref.subjects.indexOf(a.subject) - model.ref.subjects.indexOf(b.subject));
 }
 
 const order = { "2-1": 0, "2-2": 1, 3: 2 };
 const placeOf = (plan, name) => TERMS.find((t) => (plan[t] || []).includes(name));
 
-/** 추천을 학기별로 담습니다. 이미 담은 과목은 건드리지 않습니다. */
-export function autoFill(model, recs, offer, plan) {
-  const next = Object.fromEntries(TERMS.map((t) => [t, [...(plan[t] || [])]]));
+// ---------- 학교의 선택 규칙 ----------
+// rules = { "2-1": { n: [A묶음 수, B묶음 수...], set: { 과목: "fix"(모두 듣는 과목) | 묶음 번호 } } }
+// 나이스 시간표에는 "몇 과목을 고르는지"가 없어서 학생이 넣습니다. 넣기 전에는 아래 수로 어림합니다.
+export const DEFAULT_PICK = { "2-1": 4, "2-2": 4, 3: 5 };
+export const ruleOf = (rules, t) => rules?.[t] || { n: [DEFAULT_PICK[t]], set: {}, guess: true };
+export const groupOf = (rule, name) => (rule.set[name] === "fix" ? "fix" : Math.min(rule.set[name] || 0, rule.n.length - 1));
+export const fixedIn = (rules, t) => Object.entries(rules?.[t]?.set || {}).filter((e) => e[1] === "fix").map((e) => e[0]);
+
+/** 내 계획에 "모두 듣는 과목"을 더한 것. 대학 조건과 순서를 따질 때 씁니다. */
+export const withFixed = (plan, rules) =>
+  Object.fromEntries(TERMS.map((t) => [t, [...new Set([...fixedIn(rules, t), ...(plan[t] || [])])]]));
+
+/** 묶음별로 [담은 수, 고를 수 있는 수] */
+export function usage(plan, rules, t) {
+  const rule = ruleOf(rules, t);
+  return rule.n.map((n, g) => [(plan[t] || []).filter((x) => groupOf(rule, x) === g).length, n]);
+}
+
+/** 추천을 학교의 선택 과목 수 안에서 학기별로 담습니다. 이미 담은 과목은 건드리지 않습니다. */
+export function autoFill(model, recs, offer, plan, rules = {}) {
+  let next = Object.fromEntries(TERMS.map((t) => [t, [...(plan[t] || [])]]));
   const pick = new Map(recs.map((r) => [r.name, r]));
+  const at = (n) => TERMS.find((t) => next[t].includes(n) || fixedIn(rules, t).includes(n));
+  const room = (t, n) => {
+    const g = groupOf(ruleOf(rules, t), n);
+    const [used, max] = usage(next, rules, t)[g] || [0, 0];
+    return used < max;
+  };
   const place = (r, trail) => {
-    if (placeOf(next, r.name) || trail.includes(r.name)) return;
+    if (likelyTaken(model, offer, r.name) || at(r.name)) return true;
+    if (trail.includes(r.name)) return false;
+    const undo = next;
+    next = Object.fromEntries(TERMS.map((t) => [t, [...next[t]]]));
+    const fail = () => { next = undo; return false; };
     let floor = 0;
     if (STRICT.has(r.subject.group)) {
       for (const p of model.before(r.name)) {
-        if (pick.has(p)) place(pick.get(p), [...trail, r.name]);
-        const at = placeOf(next, p);
-        if (at) floor = Math.max(floor, order[at] + 1);
+        if (!model.byName.has(p) || likelyTaken(model, offer, p)) continue;
+        // 앞 과목 자리가 없으면 이 과목도 담지 않습니다.
+        if (!at(p) && !(pick.has(p) && place(pick.get(p), [...trail, r.name]))) return fail();
+        floor = Math.max(floor, order[at(p)] + 1);
       }
     }
-    // 앞 과목 다음 학기에 열리면 그 학기, 아니면 같은 학기라도 열리는 학기, 둘 다 없으면 3학년
-    const options = r.terms.filter((t) => order[t] >= floor);
-    const same = r.terms.filter((t) => order[t] >= floor - 1);
-    const term = options[0] || same[0] || (r.terms.length ? null : "3");
-    const open = [term, ...options].find((t) => t && next[t].length < TERM_CAP[t]);
-    if (open) next[open].push(r.name);
+    // 앞 과목 다음 학기에 열리면 그 학기, 아니면 같은 학기라도 열리는 학기, 2학년에 없으면 3학년
+    const terms = r.terms.length ? [...r.terms.filter((t) => order[t] >= floor), ...r.terms.filter((t) => order[t] === floor - 1)] : ["3"];
+    const t = terms.find((x) => room(x, r.name));
+    if (!t) return fail();
+    next[t].push(r.name);
+    return true;
   };
   for (const r of recs) if (r.score >= 3) place(r, []);
   return next;
+}
+
+/** 학과를 바꿀 때 전에 고른 대학을 정리합니다. 같은 대학에 맞는 모집단위가 있으면 바꾸고, 없으면 뺍니다. */
+export const fits = (target, dept) =>
+  !dept || !!target.depts?.includes(dept.name) || !!target.areas?.includes(dept.area) || !!target.areas?.includes("전체");
+export function moveTargets(all, ids, dept) {
+  const out = [], swapped = [], dropped = [];
+  for (const id of ids) {
+    const t = all.find((x) => x.id === id);
+    if (!t) continue;
+    if (fits(t, dept)) { out.push(id); continue; }
+    const same = all.filter((x) => x.univ === t.univ);
+    const to = same.find((x) => x.depts?.includes(dept.name)) || same.find((x) => fits(x, dept));
+    if (to && !out.includes(to.id) && !ids.includes(to.id)) { out.push(to.id); swapped.push([t.name, to.name]); } else dropped.push(t.name);
+  }
+  return { ids: out, swapped, dropped };
 }
 
 /** 추천으로 담았던 과목만 뺍니다. 직접 담은 과목은 남습니다. */
@@ -242,14 +296,24 @@ export function josa(word, pair) {
   return `「${word}」${end ? withEnd : without}`;
 }
 
-export function warnings(model, plan, offer) {
-  const out = [];
+export function warnings(model, plan, offer, rules = {}) {
+  const out = [], asked = new Set();
+  for (const t of TERMS) {
+    const rule = ruleOf(rules, t);
+    if (!rule.guess) usage(plan, rules, t).forEach(([used, max], g) => {
+      if (used > max) out.push({ text: `${TERM_LABEL[t]} ${rule.n.length > 1 ? `${"ABCD"[g]}묶음은` : "선택 과목은"} ${max}과목인데 ${used}과목을 담았어요. ${used - max}과목을 빼 주세요.` });
+    });
+  }
+  plan = withFixed(plan, rules);
   for (const t of TERMS) for (const n of plan[t] || []) {
     const strict = STRICT.has(model.byName.get(n)?.group);
     for (const p of model.before(n)) {
       if (!strict || !model.byName.has(p)) continue;
       const at = placeOf(plan, p);
-      if (!at) out.push({ name: n, text: `「${n}」 전에 보통 ${josa(p, "을/를")} 먼저 배워요. 계획에 ${josa(p, "이/가")} 없어요.` });
+      if (!at && likelyTaken(model, offer, p)) {
+        if (!asked.has(p)) out.push({ name: n, text: `${josa(p, "은/는")} 2학년 시간표에 없어요. 1학년에 배우는 학교일 수 있으니 확인해 주세요.` });
+        asked.add(p);
+      } else if (!at) out.push({ name: n, text: `「${n}」 전에 보통 ${josa(p, "을/를")} 먼저 배워요. 계획에 ${josa(p, "이/가")} 없어요.` });
       else if (order[at] > order[t]) out.push({ name: n, text: `${josa(n, "이/가")} 앞 단계인 「${p}」보다 먼저 놓여 있어요.` });
       else if (order[at] === order[t] && t !== "3") out.push({ name: n, text: `${josa(n, "과/와")} 앞 단계인 ${josa(p, "이/가")} 같은 학기예요.` });
     }
@@ -302,16 +366,29 @@ export function encodeState(st) {
   if (st.targets?.length) p.set("u", st.targets.join("|"));
   for (const t of TERMS) if (st.plan?.[t]?.length) p.set("p" + t, st.plan[t].join("|"));
   if (st.auto?.length) p.set("a", st.auto.join("|"));
+  if (planned(st.plan).size) p.set("v", "2");
+  for (const t of TERMS) {
+    const r = st.rules?.[t];
+    if (r) p.set("r" + t, [r.n.join(","), ...Object.entries(r.set).map(([k, v]) => `${v === "fix" ? "f" : v}${k}`)].join("|"));
+  }
   return p.toString();
 }
 export function decodeState(str) {
   const p = new URLSearchParams(str);
   const list = (k) => (p.get(k) || "").split("|").filter(Boolean);
-  return { school: p.get("s") || "", dept: p.get("d") || "", targets: list("u"), plan: Object.fromEntries(TERMS.map((t) => [t, list("p" + t)])), auto: list("a") };
+  const rules = {};
+  for (const t of TERMS) {
+    const [n, ...set] = list("r" + t);
+    const num = (n || "").split(",").map(Number);
+    if (!n || num.length > 4 || num.some((x) => !Number.isInteger(x) || x < 0 || x > 12)) continue;
+    rules[t] = { n: num, set: Object.fromEntries(set.filter((x) => /^[f1-3]/.test(x)).map((x) => [x.slice(1), x[0] === "f" ? "fix" : +x[0]])) };
+  }
+  return { school: p.get("s") || "", dept: p.get("d") || "", targets: list("u"), plan: Object.fromEntries(TERMS.map((t) => [t, list("p" + t)])), auto: list("a"), rules,
+    ...(!p.has("v") && !p.has("a") && TERMS.some((t) => p.has("p" + t)) ? { old: true } : {}) }; // old: 자동 담기 기록이 없던 때 저장한 주소
 }
 export function allTargets(ref) {
   return [
-    ...ref.snu.map((u) => ({ kind: "snu", id: `서울대:${u.name}`, name: `서울대 ${u.name}`, reqs: u.reqs })),
-    ...ref.universities.map((u) => ({ kind: "univ", id: `${u.univ}:${u.major}`, name: `${u.univ} ${u.major}`, depts: u.depts || [u.dept], star: u.star, page: u.page, cells: u.cells, reqs: u.reqs, source: u.source, recheck: u.recheck, unknown: u.unknown, note: u.note })),
+    ...ref.snu.map((u) => ({ kind: "snu", univ: "서울대", id: `서울대:${u.name}`, name: `서울대 ${u.name}`, reqs: u.reqs, depts: u.depts, areas: u.areas })),
+    ...ref.universities.map((u) => ({ kind: "univ", univ: u.univ, areas: u.areas, id: `${u.univ}:${u.major}`, name: `${u.univ} ${u.major}`, depts: u.depts || [u.dept], star: u.star, page: u.page, cells: u.cells, reqs: u.reqs, source: u.source, recheck: u.recheck, unknown: u.unknown, note: u.note })),
   ];
 }

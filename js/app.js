@@ -357,7 +357,7 @@ function drawRule(focus) {
   const groups = rule.n.map((n, g) => `<section class="zone" data-drop="${g}"><header><h4>${esc(E.groupName(model, rule, g))}</h4><label class="num"><input type="number" inputmode="numeric" min="1" max="12" value="${n ?? ""}" placeholder="?" data-num="${g}" data-f="n${g}" aria-label="${"ABCDEFGH"[g]}그룹에서 고르는 과목 수"${bad[g] ? ' aria-invalid="true"' : ""}>과목 선택</label><button type="button" class="link" data-delgroup="${g}" aria-label="${"ABCDEFGH"[g]}그룹 삭제">삭제</button></header>
       ${zone(g, names.filter((x) => rule.set[x] === g), "과목을 여기로 끌어 오세요")}${bad[g] ? `<p class="err" role="alert">${bad[g]}</p>` : ""}${put(g, `고른 ${sel.size}과목 여기로`)}</section>`).join("");
   const opts = E.GROUPS.map((g) => `<optgroup label="${g}">${model.ref.subjects.filter((x) => x.group === g && x.type !== "공통" && !names.includes(x.name)).map((x) => `<option>${esc(x.name)}</option>`).join("")}</optgroup>`).join("");
-  const top = $(".edit", d)?.scrollTop || 0, side = $(".tray", d)?.scrollTop || 0;
+  const panes = [".edit", ".tray", ".zones"], tops = panes.map((x) => $(x, d)?.scrollTop || 0);
   d.className = "wide";
   d.innerHTML = `<h3 id="d-title">${E.TERM_LABEL[t]} 선택 그룹</h3><p class="lead">${matchMedia("(pointer: coarse)").matches ? "과목을 길게 눌러 그룹으로 끌거나, 여러 개를 눌러 한꺼번에 옮기세요." : "과목을 그룹으로 끌어 놓거나, 여러 개를 눌러 한꺼번에 옮기세요."} 그룹마다 몇 과목을 고르는지도 적어 주세요.</p>
     <div class="edit"><section class="zone tray" data-drop="free"><header><h4>아직 나누지 않은 과목 ${free.length ? `${free.length}개` : ""}</h4>${free.length ? `<button type="button" class="link" data-split data-f="split">교과별로 나누기</button>` : ""}</header>
@@ -367,8 +367,7 @@ function drawRule(focus) {
       <section class="zone" data-drop="fix"><header><h4>모두 듣는 과목</h4></header>${zone("fix", names.filter((x) => rule.set[x] === "fix"), "고르지 않고 다 같이 듣는 과목")}${put("fix", `고른 ${sel.size}과목 여기로`)}</section></div></div>
     <div class="acts foot"><button type="button" class="btn main" data-saverule data-f="save">저장</button>${st.rules[t] ? `<button type="button" class="btn" data-norule>이 학기 그룹 지우기</button>` : ""}<button type="button" class="btn" data-close>취소</button></div>`;
   if (!d.open) d.showModal();
-  $(".edit", d).scrollTop = top;
-  $(".tray", d).scrollTop = side;
+  panes.forEach((x, i) => { $(x, d).scrollTop = tops[i]; });
   if (focus) (d.querySelector(`[data-f="${CSS.escape(focus)}"]`) || $("[data-saverule]", d)).focus({ preventScroll: true });
 }
 
@@ -437,21 +436,22 @@ function startDrag() {
   for (const c of document.querySelectorAll("[data-chip]")) if (drag.names.includes(c.dataset.chip)) c.classList.add("away");
   moveDrag(x, y);
 }
+const scroller = () => (getComputedStyle($(".zones")).overflowY === "auto" ? $(".zones") : $(".edit")); // 좁은 화면에서는 그룹 칸만 따로 움직입니다
 function moveDrag(x, y) {
   drag.x = x; drag.y = y;
-  const box = $("#detail").getBoundingClientRect(), edit = $(".edit").getBoundingClientRect();
+  const box = $("#detail").getBoundingClientRect(), edit = scroller().getBoundingClientRect();
   drag.ghost.style.transform = `translate(${x - box.left + 10}px, ${y - box.top - 44}px)`;
   drag.over?.classList.remove("over");
   drag.over = document.elementFromPoint(x, y)?.closest("[data-drop]");
   drag.over?.classList.add("over");
-  drag.scroll = y < edit.top + 50 ? -9 : y > edit.bottom - 50 ? 9 : 0;
+  drag.scroll = y > edit.bottom - 32 ? 9 : y < edit.top + 24 && y > edit.top - 12 ? -9 : 0;
   if (drag.scroll && !drag.raf) drag.raf = requestAnimationFrame(autoScroll);
 }
 function autoScroll() {
   if (!drag) return;
   drag.raf = 0;
   if (!drag.scroll) return;
-  $(".edit").scrollTop += drag.scroll;
+  scroller().scrollTop += drag.scroll;
   moveDrag(drag.x, drag.y);
 }
 function endDrag(drop) {

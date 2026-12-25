@@ -180,8 +180,9 @@ function combos() {
 function render() {
   $("#picked").innerHTML = chosen.map((t) => `<button type="button" data-untarget="${esc(t.id)}" aria-label="${esc(t.name)} 빼기">${esc(t.name)}</button>`).join("");
   const root = $("#result");
+  [["#c-school", offer], ["#c-dept", dept], ["#c-target", chosen.length]].forEach(([id, on]) => $(id).closest(".field").classList.toggle("done", !!on));
   if (!offer) {
-    root.innerHTML = `<div class="empty"><strong>먼저 학교를 골라 주세요</strong>전국 고등학교 ${model.schools.length.toLocaleString()}곳의 ${model.year}학년도 2학년 시간표를 바탕으로 보여 드려요.<br><button type="button" class="try" data-example>예시로 둘러보기</button></div>`;
+    root.innerHTML = `<div class="start"><div><h2>학교를 고르면 과목 노선이 이어져요</h2><p>전국 고등학교 ${model.schools.length.toLocaleString()}곳의 ${model.year}학년도 2학년 시간표에서 우리 학교에 열리는 과목을 찾아, 희망 학과까지 가는 순서를 보여 드려요.</p><button type="button" class="btn main" data-example>예시로 둘러보기</button></div><div class="demo" inert>${mapSvg("과학", { has: () => true }, new Set(["물리학", "역학과 에너지", "화학"]), new Set())}</div></div>`;
     return;
   }
   const focus = document.activeElement?.dataset?.f;
@@ -195,16 +196,16 @@ const typeTag = (s) => (s.type === "공통" ? "공통" : `${s.type} 선택`);
 // 목록에는 짧게, 자세한 이유는 설명 창에서 보여 줍니다.
 function brief(reasons) {
   const univ = [...new Set(reasons.filter((r) => r.includes(" 권장: ")).map((r) => r.split(" ")[0]))];
-  const next = reasons.filter((r) => r.endsWith("앞 단계"));
-  return [univ.length && `${univ.join("·")} 권장`, reasons.some((r) => r.endsWith("관련 과목")) && "학과 관련", next[0]].filter(Boolean).join(", ");
+  if (univ.length) return `${univ.join("·")} 권장`;
+  return reasons.some((r) => r.endsWith("관련 과목")) ? "학과 관련" : reasons.some((r) => r.endsWith("앞 단계")) ? "먼저 배울 과목" : "";
 }
 
+// 줄을 누르면 담기고, 물음표를 누르면 설명이 나옵니다.
 function row(name, term, reasons, rec) {
-  const s = model.byName.get(name), on = st.plan[term].includes(name);
-  const why = reasons?.length ? `<p class="why">${esc(brief(reasons))}</p>` : "";
-  return `<li class="sub${on ? " on" : ""}" style="--c:${color(s.group)}">
-    <button type="button" class="tick" data-toggle="${esc(name)}" data-term="${term}" data-f="t|${term}|${esc(name)}" aria-pressed="${on}" aria-label="${esc(name)} ${E.TERM_LABEL[term]}에 담기"><i>✓</i></button>
-    <div><button type="button" class="name" data-info="${esc(name)}" data-f="n|${term}|${esc(name)}">${esc(name)}<small>${typeTag(s)}</small>${rec ? `<em>추천</em>` : ""}</button>${why}</div></li>`;
+  const on = st.plan[term].includes(name), why = reasons?.length ? brief(reasons) : "";
+  return `<li class="sub${on ? " on" : ""}" style="--c:${color(model.byName.get(name).group)}">
+    <button type="button" class="tick" data-toggle="${esc(name)}" data-term="${term}" data-f="t|${term}|${esc(name)}" aria-pressed="${on}"><i aria-hidden="true">✓</i><span class="name">${esc(name)}${rec ? `<em>추천</em>` : ""}</span>${why ? `<span class="why">${esc(why)}</span>` : ""}</button>
+    <button type="button" class="more" data-info="${esc(name)}" data-f="n|${term}|${esc(name)}" aria-label="${esc(name)} 설명">?</button></li>`;
 }
 
 function board(recs) {
@@ -221,28 +222,31 @@ function board(recs) {
     if (!rule) {
       const recd = good.filter((r) => (t === "3" ? !r.terms.length : r.terms.includes(t)) && !mine.has(r.name)).map((r) => r.name);
       const rest = listed.filter((n) => !picked.includes(n) && !recd.includes(n)).sort(byGroup);
-      return `<div class="term"><header><h3>${name}</h3><span>${picked.length ? `${picked.length}과목 담음` : ""}</span></header>${gap}
-        <div class="ask"><p>몇 과목을 고르는지 넣으면 그 안에서 추천해요. 학교 편제표나 수강 신청 안내에 "택 2"처럼 적혀 있어요.</p><button type="button" class="btn main" data-rule="${t}" data-f="rule|${t}">선택 그룹 만들기</button></div>
+      return `<div class="term"><header><h3>${name}</h3><span>${picked.length ? `${picked.length}과목 담음` : "아직 그룹이 없어요"}</span></header>${gap}
+        <div class="ask"><p>편제표에 "택 2"처럼 적힌 묶음을 넣으면 그 안에서 추천해요.</p><button type="button" class="btn main" data-rule="${t}" data-f="rule|${t}">선택 그룹 만들기</button></div>
         <ul class="subs">${picked.map((n) => row(n, t, why.get(n))).join("")}</ul>${more(`r${t}`, "진로와 관련된 과목", recd)}${more(`o${t}`, "이 학기에 열리는 다른 과목", rest)}</div>`;
     }
     const use = E.usage(st.plan, st.rules, t);
     const groups = rule.n.map((n, g) => {
       const all = E.members(rule, g).sort(byGroup), top = all.filter((x) => next[t].includes(x)), rest = all.filter((x) => !top.includes(x));
       const [used] = use[g], left = n - used;
-      const state = left > 0 ? `${left}과목 더 골라요` : left < 0 ? `${-left}과목 넘쳤어요` : "다 골랐어요";
+      const state = left > 0 ? `${left}과목 더` : left < 0 ? `${-left}과목 넘침` : "완료";
+      // 골라야 하는 수만큼 자리를 그려서 얼마나 찼는지 보여 줍니다
+      const mineHere = all.filter((x) => picked.includes(x));
+      const slots = Array.from({ length: Math.max(n, used) }, (_, i) => `<i${mineHere[i] ? ` class="in" style="--c:${color(model.byName.get(mineHere[i]).group)}"` : ""}></i>`).join("");
       const line = (x) => row(x, t, why.get(x), top.includes(x) && !picked.includes(x));
-      return `<section class="grp"><h4><span>${esc(E.groupName(model, rule, g))} <b>${all.length}과목 중 택${n}</b></span><span class="${left < 0 ? "bad" : left ? "" : "full"}">${state}</span></h4><ul class="subs">${[...top, ...(all.length <= 8 ? rest : [])].map(line).join("")}</ul>${all.length > 8 ? more(`${"abcdefgh"[g]}${t}`, "이 그룹의 다른 과목", rest, !top.length) : ""}</section>`;
+      return `<section class="grp"><h4><span>${esc(E.groupName(model, rule, g))} <b>${all.length}과목 중 ${n}과목</b></span><span class="slots${left < 0 ? " bad" : left ? "" : " ok"}">${slots}${state}</span></h4><ul class="subs">${[...top, ...(all.length <= 8 ? rest : [])].map(line).join("")}</ul>${all.length > 8 ? more(`${"abcdefgh"[g]}${t}`, "이 그룹의 다른 과목", rest, !top.length) : ""}</section>`;
     }).join("");
     const lost = picked.filter((n) => E.groupOf(rule, n) === null), out = listed.filter((n) => E.groupOf(rule, n) === null);
     const must = fixed.length ? `<p class="must">모두 듣는 과목: ${fixed.map((n) => `<button type="button" class="link" data-info="${esc(n)}">${esc(n)}</button>`).join(", ")}</p>` : "";
     const total = rule.n.reduce((a, b) => a + b, 0), done = use.reduce((a, [b]) => a + b, 0);
-    return `<div class="term"><header><h3>${name}</h3><span>${total}과목 중 ${done}과목 담음</span></header>${gap}<div class="pick"><span>그룹 ${rule.n.length}개</span><button type="button" class="link" data-rule="${t}" data-f="rule|${t}" aria-label="${name} 선택 그룹 고치기">그룹 고치기</button></div>${must}${groups}
+    return `<div class="term${total && done === total ? " full" : ""}"><header><h3>${name}</h3><span>${total}과목 중 ${done}과목 담음</span><button type="button" class="link" data-rule="${t}" data-f="rule|${t}" aria-label="${name} 선택 그룹 고치기">그룹 고치기</button></header>${gap}${must}${groups}
       ${lost.length ? `<section class="grp"><h4><span>그룹에 없는데 담은 과목</span></h4><ul class="subs">${lost.map((n) => row(n, t, why.get(n))).join("")}</ul></section>` : ""}
-      ${out.length ? `<p class="must">그룹에 넣지 않아 추천에서 빠진 과목: ${out.sort(byGroup).map((n) => `<button type="button" class="link" data-info="${esc(n)}">${esc(n)}</button>`).join(", ")}</p>` : ""}</div>`;
+      ${out.length ? `<details data-more="x${t}"${opened.has("x" + t) ? " open" : ""}><summary>그룹에 넣지 않은 과목 ${out.length}개</summary><p class="must">추천에서 빠져요. ${out.sort(byGroup).map((n) => `<button type="button" class="link" data-info="${esc(n)}">${esc(n)}</button>`).join(", ")}</p></details>` : ""}</div>`;
   }).join("");
   const warn = E.warnings(model, st.plan, offer, st.rules);
   const hint = dept
-    ? "왼쪽 띠 색은 교과를 나타내요. 과목 이름을 누르면 설명과 추천 이유가 나와요."
+    ? "과목을 누르면 담기고, 물음표를 누르면 설명과 추천 이유가 나와요."
     : "희망 학과를 고르면 관련 과목을 골라 추천해 드려요.";
   const said = [];
   if (notice?.swapped.length) said.push(`견주어 볼 대학을 새 학과에 맞췄어요: ${notice.swapped.map(([a, b]) => `${esc(a)} → ${esc(b)}`).join(", ")}.`);
@@ -254,8 +258,8 @@ function board(recs) {
   const voc = offer.kind === "특성화고" ? `<p class="note">특성화고는 전문교과 비중이 커서, 이 추천은 보통교과 중심으로만 봐 주세요.</p>` : "";
   const gap = offer.missing.length ? `<p class="note">이 학교는 나이스에 ${offer.missing.join("·")}학기 시간표가 올라와 있지 않아요. 그 학기에 열리는 과목이 추천의 3학년 칸에 나타날 수 있으니 학교 편제표와 함께 봐 주세요.</p>` : "";
   const etc = offer.etc.length ? `<p class="etc">그 밖에 시간표에 보이는 과목: ${esc(offer.etc.slice(0, 24).join(", "))}${offer.etc.length > 24 ? " 등" : ""}</p>` : "";
-  return `<section id="sec-plan"><div class="sec-head"><div><h2>${esc(offer.name)} 학기별 과목 계획${dept ? ` — ${esc(dept.name)}` : ""}</h2><p>${hint}</p></div>
-    <div class="acts">${good.length && Object.keys(st.rules).length ? `<button type="button" class="btn main" data-fill data-f="fill">추천대로 담기</button>` : ""}${E.planned(st.plan).size ? `<button type="button" class="btn" data-clear data-f="clear">비우기</button><button type="button" class="btn" data-copy data-f="copy">링크 복사</button><button type="button" class="btn" data-print>인쇄</button>` : ""}</div></div>
+  return `<section id="sec-plan"><div class="sec-head"><div><h2>${dept ? `${esc(dept.name)}로 가는 과목 계획` : "학기별 과목 계획"}</h2><p>${hint}</p></div>
+    <div class="acts">${good.length && Object.keys(st.rules).length ? `<button type="button" class="btn main" data-fill data-f="fill">추천대로 담기</button>` : ""}${E.planned(st.plan).size ? `<button type="button" class="btn quiet" data-clear data-f="clear">비우기</button><button type="button" class="btn quiet" data-copy data-f="copy">링크 복사</button><button type="button" class="btn quiet" data-print>인쇄</button>` : ""}</div></div>
     ${sample}${kept}${gap}${voc}<div class="board">${cols}</div>${etc}
     ${warn.length ? `<ul class="warns">${warn.map((w) => `<li>${esc(w.text)}</li>`).join("")}</ul>` : ""}</section>`;
 }
@@ -284,28 +288,33 @@ function compare() {
   return `<section id="sec-univ"><div class="sec-head"><div><h2>대학 권장과목과 견주기</h2><p>2028학년도 기준이에요. 권장과목은 지원 자격이 아니고, 들었다고 합격이 보장되지도 않아요.</p></div></div><div class="targets">${cards}</div></section>`;
 }
 
-function mapSection(recs) {
-  const hl = new Set([...recs.filter((r) => r.score >= 3).map((r) => r.name), ...E.planned(E.withFixed(st.plan, st.rules))]);
-  const groups = E.GROUPS.filter((g) => !["교양", "체육", "예술"].includes(g));
-  if (!tab) tab = ["수학", "과학", "사회", "국어"].map((g) => [g, recs.filter((r) => r.subject.group === g).reduce((a, r) => a + r.score, 0)]).sort((a, b) => b[1] - a[1])[0][0];
-  const m = E.lineMap(model, tab, offer, hl), mine = E.planned(E.withFixed(st.plan, st.rules));
+function mapSvg(tab, offer, mine, hl, m = E.lineMap(model, tab, offer, hl)) {
   const W = innerWidth > 860 ? 270 : 205, H = 58, px = (c) => 34 + c * W, py = (r) => 46 + r * H;
   const pos = new Map(m.nodes.map((n) => [n.name, n]));
   const c = color(tab);
   const lines = m.edges.map(([a, b]) => {
     const p = pos.get(a), q = pos.get(b), x1 = px(p.col), y1 = py(p.row), x2 = px(q.col), y2 = py(q.row);
     const known = (n) => E.COMMON.includes(n) || offer.has(n) || mine.has(n);
-    return `<path d="M${x1} ${y1}C${x1 + 46} ${y1} ${x1 + 26} ${y2} ${x1 + 76} ${y2}H${x2}" fill="none" stroke-width="6" stroke-linecap="round" style="stroke:${known(a) && known(b) ? c : "#ccd4e2"}"/>`;
+    return `<path d="M${x1} ${y1}C${x1 + 46} ${y1} ${x1 + 26} ${y2} ${x1 + 76} ${y2}H${x2}" fill="none" stroke-width="6" stroke-linecap="round" style="stroke:${known(a) && known(b) ? c : "#d3d5d0"}"/>`;
   });
-  lines.sort((a) => (a.includes("#ccd4e2") ? -1 : 1));
+  lines.sort((a) => (a.includes("#d3d5d0") ? -1 : 1));
   const dots = m.nodes.map((n) => {
     const common = E.COMMON.includes(n.name), on = offer.has(n.name) || common, my = mine.has(n.name);
     const say = common ? "1학년 공통" : my ? "내 계획에 담김" : on ? "2학년 개설" : "2학년 미개설";
     const tail = my ? " ✓" : "";
-    return `<g class="stn${on || my ? "" : " off"}" ${common ? "" : `tabindex="0" role="button" data-info="${esc(n.name)}"`} aria-label="${esc(n.name)}, ${say}"><circle cx="${px(n.col)}" cy="${py(n.row)}" r="9" stroke-width="4" style="stroke:${my ? "var(--ink)" : on ? c : "#b3bccd"};fill:${my ? "var(--ink)" : on ? c : "#fff"}"/><text x="${px(n.col) - 9}" y="${py(n.row) - 16}">${esc(n.name)}${tail}</text></g>`;
+    return `<g class="stn${on || my ? "" : " off"}" ${common ? "" : `tabindex="0" role="button" data-info="${esc(n.name)}"`} aria-label="${esc(n.name)}, ${say}"><circle cx="${px(n.col)}" cy="${py(n.row)}" r="9" stroke-width="4" style="stroke:${my ? "var(--ink)" : on ? c : "#a9ada6"};fill:${my ? "var(--ink)" : on ? c : "#fff"}"/><text x="${px(n.col) - 9}" y="${py(n.row) - 16}">${esc(n.name)}${tail}</text></g>`;
   });
   const w = px(m.cols - 1) + 190, h = py(m.rows - 1) + 26;
-  const svg = m.nodes.length ? `<div class="map" tabindex="0" role="group" aria-label="${tab} 과목 노선도"><svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${lines.join("")}${dots.join("")}</svg></div>` : `<div class="map"><p class="empty">이 교과는 열리는 과목이 확인되지 않아 노선도를 그릴 수 없어요.</p></div>`;
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${lines.join("")}${dots.join("")}</svg>`;
+}
+
+function mapSection(recs) {
+  const hl = new Set([...recs.filter((r) => r.score >= 3).map((r) => r.name), ...E.planned(E.withFixed(st.plan, st.rules))]);
+  const groups = E.GROUPS.filter((g) => !["교양", "체육", "예술"].includes(g));
+  if (!tab) tab = ["수학", "과학", "사회", "국어"].map((g) => [g, recs.filter((r) => r.subject.group === g).reduce((a, r) => a + r.score, 0)]).sort((a, b) => b[1] - a[1])[0][0];
+  const m = E.lineMap(model, tab, offer, hl), mine = E.planned(E.withFixed(st.plan, st.rules));
+  const c = color(tab);
+  const svg = m.nodes.length ? `<div class="map" tabindex="0" role="group" aria-label="${tab} 과목 노선도">${mapSvg(tab, offer, mine, hl, m)}</div>` : `<div class="map"><p class="empty">이 교과는 열리는 과목이 확인되지 않아 노선도를 그릴 수 없어요.</p></div>`;
   return `<section id="sec-map" style="--c:${c}"><div class="sec-head"><div><h2>과목 노선도</h2><p>왼쪽에서 오른쪽으로 배우는 일반적인 순서예요. 꼭 지켜야 하는 규칙은 아니에요.</p></div></div>
     <div class="tabs">${groups.map((g) => `<button type="button" data-tab="${g}" data-f="tab|${g}" aria-pressed="${g === tab}" style="--c:${color(g)}">${g}</button>`).join("")}</div>${svg}
     <ul class="legend"><li class="f"><i></i>2학년에 열리는 과목 (공통 과목 포함)</li><li class="p"><i></i>내 계획에 담은 과목</li><li class="n"><i></i>2학년 시간표에 없는 과목</li></ul>
@@ -499,12 +508,11 @@ function notes() {
     <li>학교가 정한 필수 과목인지, 몇 과목을 고르는지는 시간표에 나오지 않아요. 학기마다 "선택 그룹 만들기"에서 넣으면 추천이 그 수에 맞춰져요.</li>
     <li>대학 권장과목은 2028학년도 기준이에요. 2027년에 입학하는 학생은 2030학년도 대입을 치르므로 바뀔 수 있어요.</li>
     <li>학교에 없는 과목은 온라인학교나 공동교육과정으로 들을 수 있는지 학교에 물어보세요.</li></ul>
-    <p><a class="btn" href="${BOT}" target="_blank" rel="noopener">AI 챗봇에게 이어서 묻기</a></p>
-    <h2>자료 출처</h2><ul>
+    <details><summary>자료 출처</summary><ul>
     <li>개설 과목: <a href="https://open.neis.go.kr" target="_blank" rel="noopener">나이스 교육정보 개방 포털</a> 고등학교 시간표</li>
     <li>대학별 권장과목: 연세대·고려대·한양대·중앙대·경희대·서울시립대·건국대·동국대·부산대는 대학 안내와 대입정보포털 어디가 자료(대학 카드에 근거 표시), 그 밖의 대학은 아래 안내서</li>
     <li>학과별 관련 과목: 서울특별시교육청교육연구정보원 「2026학년도 입학생을 위한 2022 개정 교육과정 선택 과목 안내서」</li>
-    <li>서울대 권장과목: 서울대학교 2028학년도 대학 신입학생 입학전형 안내</li></ul>
+    <li>서울대 권장과목: 서울대학교 2028학년도 대학 신입학생 입학전형 안내</li></ul></details>
     <p>입력한 내용은 이 기기와 주소창에만 남고 서버로 보내지 않아요.</p>`;
 }
 
@@ -587,6 +595,7 @@ async function start() {
   if (!saved) try { saved = localStorage.getItem(KEY) || ""; } catch { /* 저장소를 못 쓰는 환경 */ }
   restore(saved);
   notes();
+  $("#bot").href = BOT;
   addEventListener("hashchange", () => { if (location.hash.slice(1) !== E.encodeState(st)) restore(location.hash.slice(1)); });
 }
 

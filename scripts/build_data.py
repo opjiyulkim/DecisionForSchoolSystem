@@ -23,6 +23,12 @@ for name, group in [("한국사1", "사회"), ("한국사2", "사회"), ("통합
                     ("공통국어1", "국어"), ("공통국어2", "국어"), ("공통수학1", "수학"), ("공통수학2", "수학"),
                     ("공통영어1", "영어"), ("공통영어2", "영어")]:
     subjects.append(dict(name=name, group=group, type="공통", page="17"))
+# 과학 계열 선택 과목 (교육부 고시 제2022-33호 별책 20). 안내서에는 없지만 일반고에서도 열리는 심화 과목입니다.
+ADVANCED = {("수학", "진로"): "전문 수학|이산 수학|고급 기하|고급 대수|고급 미적분",
+            ("과학", "진로"): "고급 물리학|고급 화학|고급 생명과학|고급 지구과학|과학과제 연구",
+            ("과학", "융합"): "물리학 실험|화학 실험|생명과학 실험|지구과학 실험", ("기술·가정/정보", "진로"): "정보과학"}
+for (group, typ), names in ADVANCED.items():
+    subjects += [dict(name=n, group=group, type=typ, adv=True) for n in names.split("|")]
 SID = {key(s["name"]): i for i, s in enumerate(subjects)}
 
 LONGEST = sorted(SID, key=len, reverse=True)

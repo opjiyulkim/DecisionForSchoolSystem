@@ -237,3 +237,53 @@ test("예시 버튼처럼 계획이 없는 상태도 주소로 바꿀 수 있다
   assert.deepEqual(st.plan, empty());
   assert.ok(!st.old);
 });
+
+const shareRules = {
+  1: { n: [], set: { 대수: "fix" } },
+  "2-1": { n: [3, 1], set: { 문학: "fix", 물리학: 0, 화학: 0, 생명과학: 0, 지구과학: 0, 정치: 1, "윤리와 사상": 1 } },
+  3: { n: [2, 2], set: { 기하: 0, "고급 대수": 0, "고급 미적분": 0, "영미 문학 읽기": 0, "고급 물리학": 1, "고급 화학": 1, "도시의 미래 탐구": 1 } },
+};
+const tidy = (rules) => Object.entries(rules).map(([t, r]) => [t, r.n, Object.entries(r.set).sort()]);
+
+test("그룹 공유 링크를 그대로 되살리고, 잘린 링크는 받지 않는다", () => {
+  const code = E.encodeShare("7150364", shareRules), got = E.decodeShare(m, code);
+  assert.equal(got.school[0], "화명고등학교");
+  assert.deepEqual(tidy(got.rules), tidy(shareRules));
+  assert.match(code, /^[a-z0-9.-]+$/); // 메신저에서 링크가 끊기지 않는 글자만
+  assert.ok(code.length < 200, String(code.length));
+  for (let i = 0; i < code.length; i++) assert.equal(E.decodeShare(m, code.slice(0, i)), null);
+  for (const bad of ["", "abc", "g=1", code.replace("a", "b")]) assert.equal(E.decodeShare(m, bad), null);
+});
+
+test("공유 링크에 쓰는 과목 부호가 겹치지 않는다", () => {
+  const codes = ref.subjects.map((s) => E.subjectCode(s.name));
+  assert.equal(new Set(codes).size, codes.length);
+  assert.ok(codes.every((c) => c.length === 4));
+});
+
+test("1학년에 배웠다고 표시한 과목은 앞 과목으로 인정한다", () => {
+  const offer = offerOf("거창대성고"), plan = { ...empty(), "2-1": ["미적분Ⅰ"] };
+  assert.ok(E.warnings(m, plan, offer).some((w) => w.ask === "대수"));
+  assert.deepEqual(E.warnings(m, plan, offer, { 1: shareRules[1] }), []);
+  assert.deepEqual(E.decodeState(E.encodeState({ rules: shareRules })).rules[1], shareRules[1]);
+});
+
+test("심화 과목은 자동으로 담지 않고 후보로만 보여 준다", () => {
+  const offer = offerOf("거창대성고"), recs = E.recommend(m, { offer, dept: dept("기계공학과") });
+  const next = E.autoFill(m, recs, offer, empty(), shareRules);
+  assert.ok(![...E.planned(next)].some((n) => m.byName.get(n).adv), JSON.stringify(next));
+  const may = E.candidates(m, recs, offer, next, shareRules);
+  assert.deepEqual(may["2-1"][0].list, ["생명과학", "지구과학"]); // 물리학·화학을 담고 남은 자리
+  assert.deepEqual(may[3][0].list, ["고급 대수", "고급 미적분"]);
+  assert.deepEqual(may[3][1].list, ["고급 물리학", "고급 화학"]);
+  const chain = { ...shareRules, "2-2": { n: [1], set: { "세포와 물질대사": 0, 지구시스템과학: 0 } } };
+  assert.deepEqual(E.candidates(m, recs, offer, E.autoFill(m, recs, offer, empty(), chain), chain)["2-2"][0], { list: [], wait: true });
+});
+
+test("대학 검색은 단어 첫머리가 맞는 모집단위를 먼저 보여 준다", () => {
+  const first = (q) => E.byWordStart(T.filter((t) => E.matches(t.name, q)), q, (t) => t.name)[0].name;
+  assert.equal(first("서울대 의과대학"), "서울대 의과대학");
+  assert.equal(first("서울대 화학부"), "서울대 자연과학대학 화학부");
+  assert.equal(first("경희대 의예"), "경희대 의예과");
+  assert.equal(first("부산대 기계"), "부산대 기계공학부");
+});

@@ -88,10 +88,13 @@ h2 { font-size: 1.6rem; font-weight: 800; letter-spacing: -.03em; margin: 0; lin
 .tick i { width: 24px; height: 24px; border-radius: 50%; border: 4px solid var(--c); display: grid; place-items: center; font: 700 13px/1 sans-serif; color: transparent; background: #fff; }
 .on .tick i { background: var(--c); color: #fff; } .on .name { font-weight: 750; }
 .name { font-weight: 550; } .name em { font-style: normal; font-size: .82rem; font-weight: 700; background: var(--sign); border-radius: 3px; padding: 2px 6px; margin-left: 7px; white-space: nowrap; }
+.name em.maybe { background: none; border: 1.5px dashed var(--edge); color: var(--soft); padding: 1px 5px; }
+.tip { margin: 0; padding: 0 14px 8px; color: var(--soft); font-size: .9rem; }
 .why { color: var(--soft); font-size: .86rem; text-align: right; }
 .more { flex: none; width: 40px; height: 44px; border: 0; background: none; color: var(--soft); font-weight: 700; font-size: .92rem; } .more:hover { color: var(--ink); background: #f8f8f5; }
 .term details { margin: 0 0 10px; } .term summary { padding: 8px 0; font-weight: 600; } .term details .subs { background: var(--paper); padding: 6px 0; } .grp details { margin: 0; } .grp summary { padding: 8px 14px 12px; }
 .etc { color: var(--soft); font-size: .92rem; margin: 10px 0 0; }
+.warns .link { white-space: nowrap; margin-left: 4px; }
 .warns { margin: 18px 0 0; padding: 13px 18px 13px 36px; background: var(--sign-soft); border-left: 6px solid var(--sign); }
 
 .targets { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 28px; }
@@ -126,6 +129,9 @@ svg .off text { fill: #6b6f76; font-weight: 500; }
 dialog { border: 2px solid var(--ink); border-radius: 6px; padding: 24px; width: min(480px, calc(100vw - 32px)); color: inherit; }
 dialog h3 { margin: 0 0 4px; font-size: 1.35rem; font-weight: 800; letter-spacing: -.02em; } dialog dl { display: grid; grid-template-columns: 6.2em 1fr; gap: 9px 10px; margin: 16px 0 20px; } dialog dt { color: var(--soft); } dialog dd { margin: 0; }
 dialog::backdrop { background: rgb(22 24 29 / .5); }
+.lead { margin: 4px 0 14px; color: var(--soft); }
+.linkbox { width: 100%; height: 46px; margin-bottom: 14px; padding: 0 12px; border: 1.5px solid var(--edge); border-radius: 4px; background: var(--bg); }
+.warnline { margin: 0 0 16px; padding: 10px 14px; background: var(--sign-soft); border-left: 6px solid var(--sign); }
 /* 선택 그룹 창: 왼쪽에서 집어 오른쪽에 놓습니다 */
 dialog.wide { width: min(1080px, calc(100vw - 24px)); height: min(780px, calc(100dvh - 24px)); max-height: none; padding: 0; }
 dialog.wide[open] { display: flex; flex-direction: column; overflow: hidden; }

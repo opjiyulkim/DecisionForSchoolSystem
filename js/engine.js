@@ -19,6 +19,10 @@ const EDGES = [
   ["물리학", "역학과 에너지"], ["물리학", "전자기와 양자"], ["화학", "물질과 에너지"], ["화학", "화학 반응의 세계"],
   ["생명과학", "세포와 물질대사"], ["생명과학", "생물의 유전"], ["지구과학", "지구시스템과학"], ["지구과학", "행성우주과학"],
   ["정보", "인공지능 기초"], ["정보", "데이터 과학"], ["한문", "한문 고전 읽기"],
+  // 과학 계열의 심화 과목
+  ["대수", "고급 대수"], ["기하", "고급 기하"], ["미적분Ⅱ", "고급 미적분"],
+  ["물리학", "고급 물리학"], ["화학", "고급 화학"], ["생명과학", "고급 생명과학"], ["지구과학", "고급 지구과학"],
+  ["물리학", "물리학 실험"], ["화학", "화학 실험"], ["생명과학", "생명과학 실험"], ["지구과학", "지구과학 실험"],
 ];
 export const COMMON = ["공통국어", "공통수학", "공통영어", "통합사회", "한국사", "통합과학"];
 // 앞 단계를 건너뛰면 실제로 따라가기 어려운 교과. 추천할 때 앞 과목을 함께 끌어옵니다.
@@ -55,6 +59,18 @@ export function createModel(ref, schoolData) {
     after: (n) => after.get(n) || [],
     keys: schoolData.schools.map((s) => norm(s[0] + s[1])),
   };
+}
+
+const flat = (s) => s.normalize("NFKC").replace(/[\s·・]/g, "").toLowerCase();
+export const matches = (text, q) => q.trim().split(/\s+/).every((w) => flat(text).includes(flat(w)));
+/** 이름 중간에 걸린 것보다 단어 첫머리가 맞는 것을 먼저. "의과대학"이 "수의과대학"보다 앞에 오게 합니다. */
+export function byWordStart(list, q, nameOf) {
+  const words = q.trim().split(/\s+/).filter(Boolean).map(flat);
+  const late = (x) => {
+    const parts = nameOf(x).split(/[\s·・()]+/).map(flat);
+    return words.filter((w) => !flat(nameOf(x)).startsWith(w) && !parts.some((p) => p.startsWith(w))).length;
+  };
+  return [...list].sort((a, b) => late(a) - late(b));
 }
 
 export function searchSchools(model, query, limit = 20) {
@@ -102,7 +118,7 @@ export function relatedSubjects(model, dept, offer) {
 }
 
 const inGroup = (model, group, extra) =>
-  model.ref.subjects.filter((s) => s.group === group && s.type !== "공통" && (!extra || extra(s))).map((s) => s.name);
+  model.ref.subjects.filter((s) => s.group === group && s.type !== "공통" && !s.adv && (!extra || extra(s))).map((s) => s.name);
 
 // "제2외국어", "제2외국어/한문", "한문"이라고만 적힌 권장
 const languages = (model, text) =>
@@ -134,7 +150,7 @@ export function requirementsOf(model, target) {
   return out;
 }
 
-export const planned = (plan) => new Set(TERMS.flatMap((t) => plan[t] || []));
+export const planned = (plan) => new Set(["1", ...TERMS].flatMap((t) => plan[t] || []));
 
 /** state: done(내 계획으로 채움) | open(2학년 개설 과목으로 채울 수 있음) | check(3학년 개설 확인 필요) */
 export function evaluate(model, target, offer, plan) {
@@ -200,6 +216,13 @@ export function recommend(model, { offer, dept, targets = [] }) {
       if (!seen.has(p)) { seen.add(p); queue.push(p); }
     }
   }
+  // 관련 과목의 심화 과목은 후보로만 쓰도록 약하게. 수학은 미적분Ⅱ나 기하까지 듣는 진로일 때만 권합니다.
+  const strong = (n) => (map.get(n)?.score || 0) >= 3;
+  for (const s of model.ref.subjects) {
+    if (!s.adv || (s.group === "수학" && !strong("미적분Ⅱ") && !strong("기하"))) continue;
+    const p = model.before(s.name).find(strong);
+    if (p) add(s.name, 2, `「${p}」의 심화`);
+  }
   // 점수가 같으면 그 학과가 많이 권하는 교과를 먼저 (고를 수 있는 수가 정해져 있어서 순서가 중요합니다)
   const weight = {};
   for (const n of related) { const g = model.byName.get(n).group; weight[g] = (weight[g] || 0) + 1; }
@@ -209,7 +232,7 @@ export function recommend(model, { offer, dept, targets = [] }) {
     .sort((a, b) => b.score - a.score || (weight[b.subject.group] || 0) - (weight[a.subject.group] || 0) || model.ref.subjects.indexOf(a.subject) - model.ref.subjects.indexOf(b.subject));
 }
 
-const order = { "2-1": 0, "2-2": 1, 3: 2 };
+const order = { 1: -1, "2-1": 0, "2-2": 1, 3: 2 };
 const placeOf = (plan, name) => TERMS.find((t) => (plan[t] || []).includes(name));
 
 // ---------- 학교의 선택 그룹 ----------
@@ -218,6 +241,8 @@ const placeOf = (plan, name) => TERMS.find((t) => (plan[t] || []).includes(name)
 export const MAX_GROUPS = 8;
 export const groupOf = (rule, name) => rule?.set[name] ?? null; // null: 어느 그룹에도 넣지 않은 과목
 export const fixedIn = (rules, t) => Object.entries(rules?.[t]?.set || {}).filter((e) => e[1] === "fix").map((e) => e[0]);
+/** 1학년에 이미 배웠다고 표시한 과목. rules["1"]에 "모두 듣는 과목"처럼 저장합니다. */
+export const learned = (rules) => fixedIn(rules, "1");
 export const members = (rule, g) => Object.keys(rule.set).filter((n) => rule.set[n] === g);
 
 /** "A그룹(수학)"처럼, 한 교과로만 된 그룹에는 교과 이름을 붙입니다. */
@@ -238,7 +263,7 @@ export function checkRule(rule) {
 
 /** 내 계획에 "모두 듣는 과목"을 더한 것. 대학 조건과 순서를 따질 때 씁니다. */
 export const withFixed = (plan, rules) =>
-  Object.fromEntries(TERMS.map((t) => [t, [...new Set([...fixedIn(rules, t), ...(plan[t] || [])])]]));
+  Object.fromEntries([["1", learned(rules)], ...TERMS.map((t) => [t, [...new Set([...fixedIn(rules, t), ...(plan[t] || [])])]])]);
 
 /** 그룹별로 [담은 수, 골라야 하는 수] */
 export function usage(plan, rules, t) {
@@ -250,7 +275,7 @@ export function usage(plan, rules, t) {
 export function autoFill(model, recs, offer, plan, rules = {}) {
   let next = Object.fromEntries(TERMS.map((t) => [t, [...(plan[t] || [])]]));
   const pick = new Map(recs.map((r) => [r.name, r]));
-  const at = (n) => TERMS.find((t) => next[t].includes(n) || fixedIn(rules, t).includes(n));
+  const at = (n) => ["1", ...TERMS].find((t) => next[t]?.includes(n) || fixedIn(rules, t).includes(n));
   const inGroup = (n) => TERMS.filter((t) => typeof groupOf(rules[t], n) === "number");
   const room = (t, n) => {
     const [used, max] = usage(next, rules, t)[groupOf(rules[t], n)];
@@ -279,8 +304,26 @@ export function autoFill(model, recs, offer, plan, rules = {}) {
     return true;
   };
   for (const r of recs) if (r.score >= 3) place(r, []);
-  for (const r of recs) if (r.score < 3) place(r, []); // 자리가 남으면 덜 강한 추천으로 채웁니다
+  for (const r of recs) if (r.score < 3 && !r.subject.adv) place(r, []); // 자리가 남으면 덜 강한 추천으로. 심화 과목은 어려워서 후보로만 보여 줍니다
   return next;
+}
+
+/** 추천으로 다 차지 않는 그룹에서, 추천이 가장 많은 교과의 과목을 후보로 고릅니다. 담지는 않습니다.
+ *  wait: 앞 학기 과목을 먼저 골라야 후보가 생기는 그룹 */
+export function candidates(model, recs, offer, next, rules = {}) {
+  const weight = {}, done = planned(withFixed(next, rules));
+  for (const r of recs) if (r.score >= 3) weight[r.subject.group] = (weight[r.subject.group] || 0) + 1;
+  const grouped = (n) => TERMS.some((t) => typeof groupOf(rules[t], n) === "number");
+  const ready = (n) => !STRICT.has(model.byName.get(n).group)
+    || model.before(n).every((p) => !model.byName.has(p) || done.has(p) || likelyTaken(model, offer, p) || !grouped(p));
+  return Object.fromEntries(TERMS.map((t) => [t, usage(next, rules, t).map(([used, max], g) => {
+    if (used >= max) return { list: [], wait: false };
+    const left = members(rules[t], g).filter((n) => !done.has(n)), kind = (n) => weight[model.byName.get(n).group] || 0;
+    const best = Math.max(0, ...left.map(kind)), pool = left.filter(ready);
+    const list = best ? pool.filter((n) => kind(n) === best) : [];
+    const known = list.filter((n) => recs.some((r) => r.name === n)); // 이유가 있는 과목으로 충분하면 그것만
+    return { list: known.length > max - used ? known : list, wait: !!best && !list.length };
+  })]));
 }
 
 /** 학과를 바꿀 때 전에 고른 대학을 정리합니다. 같은 대학에 맞는 모집단위가 있으면 바꾸고, 없으면 뺍니다. */
@@ -328,11 +371,12 @@ export function warnings(model, plan, offer, rules = {}) {
     const strict = STRICT.has(model.byName.get(n)?.group);
     for (const p of model.before(n)) {
       if (!strict || !model.byName.has(p)) continue;
+      if (plan["1"].includes(p)) continue;
       const at = placeOf(plan, p);
       if (!at && likelyTaken(model, offer, p)) {
-        if (!asked.has(p)) out.push({ name: n, text: `${josa(p, "은/는")} 2학년 시간표에 없어요. 1학년에 배우는 학교일 수 있으니 확인해 주세요.` });
+        if (!asked.has(p)) out.push({ name: n, ask: p, text: `${josa(p, "은/는")} 2학년 시간표에 없어요. 1학년에 배우는 학교일 수 있으니 확인해 주세요.` });
         asked.add(p);
-      } else if (!at) out.push({ name: n, text: `「${n}」 전에 보통 ${josa(p, "을/를")} 먼저 배워요. 계획에 ${josa(p, "이/가")} 없어요.` });
+      } else if (!at) out.push({ name: n, ask: p, text: `「${n}」 전에 보통 ${josa(p, "을/를")} 먼저 배워요. 계획에 ${josa(p, "이/가")} 없어요.` });
       else if (order[at] > order[t]) out.push({ name: n, text: `${josa(n, "이/가")} 앞 단계인 「${p}」보다 먼저 놓여 있어요.` });
       else if (order[at] === order[t] && t !== "3") out.push({ name: n, text: `${josa(n, "과/와")} 앞 단계인 ${josa(p, "이/가")} 같은 학기예요.` });
     }
@@ -349,6 +393,7 @@ export function lineMap(model, group, offer, highlight) {
   const use = model.edges.filter(([a, b]) => {
     const s = model.byName.get(b);
     if (!s || s.group !== group) return false;
+    if (s.adv && !offer.has(b) && !highlight.has(b)) return false; // 심화 과목은 관계있을 때만
     if (!lang) return true;
     const base = b.replace(/^심화 | 회화$/g, "");
     return offer.has(a) || offer.has(b) || highlight.has(b) || offer.has(base);
@@ -387,7 +432,7 @@ export function encodeState(st) {
   if (st.auto?.length) p.set("a", st.auto.join("|"));
   if (st.example) p.set("x", "1");
   if (st.plan && planned(st.plan).size) p.set("v", "2");
-  for (const t of TERMS) {
+  for (const t of ["1", ...TERMS]) {
     const r = st.rules?.[t];
     if (r) p.set("g" + t, [r.n.join(","), ...Object.entries(r.set).map(([k, v]) => `${v === "fix" ? "f" : v}${k}`)].join("|"));
   }
@@ -397,7 +442,7 @@ export function decodeState(str) {
   const p = new URLSearchParams(str);
   const list = (k) => (p.get(k) || "").split("|").filter(Boolean);
   const rules = {};
-  for (const t of TERMS) {
+  for (const t of ["1", ...TERMS]) {
     const old = !p.has("g" + t); // r로 시작하는 예전 주소는 적지 않은 과목이 모두 첫 묶음이었습니다
     const [n, ...set] = (p.get((old ? "r" : "g") + t) ?? "").split("|");
     const num = (n || "").split(",").map(Number);
@@ -409,6 +454,46 @@ export function decodeState(str) {
   return { school: p.get("s") || "", dept: p.get("d") || "", targets: list("u"), plan: Object.fromEntries(TERMS.map((t) => [t, list("p" + t)])), auto: list("a"), rules, ...(p.has("x") ? { example: true } : {}),
     ...(!p.has("v") && !p.has("a") && TERMS.some((t) => p.has("p" + t)) ? { old: true } : {}) }; // old: 자동 담기 기록이 없던 때 저장한 주소
 }
+// ---------- 그룹 공유 링크 ----------
+// 과목 이름을 네 글자로 줄여 링크를 짧게 만듭니다. 이름에서 계산하므로 과목이 늘어도 예전 링크가 그대로 열립니다.
+const hash = (text) => {
+  let h = 0x811c9dc5;
+  for (const c of text.normalize("NFC")) h = Math.imul(h ^ c.codePointAt(0), 0x01000193) >>> 0;
+  return h.toString(36).padStart(7, "0");
+};
+export const subjectCode = (name) => hash(name).slice(-4);
+const SHARE_TERM = { 1: "0", "2-1": "a", "2-2": "b", 3: "c" };
+
+/** 학교와 선택 그룹만 담습니다. 희망 학과와 고른 과목은 넣지 않습니다. */
+export function encodeShare(school, rules) {
+  const parts = ["1", ...TERMS].filter((t) => rules[t]).map((t) => {
+    const codes = (list) => list.map(subjectCode).sort().join("");
+    return SHARE_TERM[t] + [codes(fixedIn(rules, t)), ...rules[t].n.map((n, g) => n.toString(36) + codes(members(rules[t], g)))].join("-");
+  });
+  const body = [school, ...parts].join(".");
+  return `${body}.${hash(body).slice(-3)}`;
+}
+
+/** 링크가 잘렸거나 잘못됐으면 null */
+export function decodeShare(model, text) {
+  const cut = text.lastIndexOf("."), body = text.slice(0, cut);
+  if (cut < 0 || hash(body).slice(-3) !== text.slice(cut + 1)) return null;
+  const [code, ...parts] = body.split("."), school = model.schools.find((s) => s[3] === code);
+  const names = new Map(model.ref.subjects.map((s) => [subjectCode(s.name), s.name]));
+  const at = (n) => model.ref.subjects.indexOf(model.byName.get(n));
+  const read = (codes) => (codes.match(/.{4}/g) || []).map((c) => names.get(c)).filter(Boolean);
+  const rules = {};
+  for (const part of parts) {
+    const t = Object.keys(SHARE_TERM).find((k) => SHARE_TERM[k] === part[0]);
+    if (!t) return null;
+    const [fixed, ...groups] = part.slice(1).split("-");
+    const rule = { n: groups.map((g) => parseInt(g[0], 36)), set: Object.fromEntries([...read(fixed).map((x) => [x, "fix"]), ...groups.flatMap((g, i) => read(g.slice(1)).map((x) => [x, i]))].sort((a, b) => at(a[0]) - at(b[0]))) };
+    if (rule.n.length > MAX_GROUPS || checkRule(rule).some(Boolean)) return null;
+    rules[t] = rule;
+  }
+  return school && Object.keys(rules).length ? { school, rules } : null;
+}
+
 export function allTargets(ref) {
   return [
     ...ref.snu.map((u) => ({ kind: "snu", univ: "서울대", id: `서울대:${u.name}`, name: `서울대 ${u.name}`, reqs: u.reqs, depts: u.depts, areas: u.areas })),

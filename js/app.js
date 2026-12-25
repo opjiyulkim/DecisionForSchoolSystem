@@ -9,6 +9,7 @@ const color = (group) => `var(--g${E.GROUPS.indexOf(group)})`;
 let model, targets, st = E.decodeState(""), offer = null, dept = null, chosen = [], tab = null;
 let lastDept = ""; // 학과 칸을 비웠다가 새로 골라도 바꾼 것으로 알아보기 위해 기억
 let notice = null; // 학과를 바꾸면서 정리한 내용
+let ready = false; // 자료를 다 불러와 화면을 한 번 그렸는지
 let incoming = null; // 공유 링크로 받은 그룹
 let draft = null; // 선택 규칙 창에서 고치는 중인 값
 const emptyPlan = () => ({ "2-1": [], "2-2": [], 3: [] });
@@ -41,8 +42,10 @@ function restore(text) {
     delete st.old;
   }
   lastDept = st.dept;
-  $("#q-school").value = school ? school[0] : "";
-  $("#q-dept").value = st.dept;
+  // 자료를 불러오는 동안 먼저 입력한 글자는 지우지 않습니다 (한글 조합이 끊기지 않게 값도 다시 쓰지 않음)
+  const put = (id, value) => { if (ready || !$(id).value) $(id).value = value; };
+  put("#q-school", school ? school[0] : "");
+  put("#q-dept", st.dept);
   sync(false);
 }
 
@@ -680,6 +683,9 @@ async function start() {
   let saved = shared() ? "" : location.hash.slice(1);
   if (!saved) try { saved = localStorage.getItem(KEY) || ""; } catch { /* 저장소를 못 쓰는 환경 */ }
   restore(saved);
+  ready = true;
+  const typing = document.activeElement;
+  if (typing?.closest?.(".combo") && typing.value) typing.dispatchEvent(new Event("input")); // 입력하던 칸의 목록을 엽니다
   notes();
   $("#bot").href = BOT;
   if (shared()) receive(shared());

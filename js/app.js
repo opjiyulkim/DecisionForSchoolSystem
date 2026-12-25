@@ -352,19 +352,23 @@ function drawRule(focus) {
   const names = [...new Set([...draft.base, ...Object.keys(rule.set)])].sort(subjectOrder), free = names.filter((n) => E.groupOf(rule, n) === null);
   const bad = draft.tried ? E.checkRule(rule) : [];
   const chip = (n) => `<button type="button" class="chip${sel.has(n) ? " sel" : ""}" style="--c:${color(model.byName.get(n).group)}" data-chip="${esc(n)}" data-f="c|${esc(n)}" aria-pressed="${sel.has(n)}">${esc(n)}</button>`;
-  const put = (to, label) => sel.size ? `<button type="button" class="put" data-put="${to}" data-f="p${to}">${label}</button>` : "";
+  // 과목을 고를 때 카드 자리가 밀리지 않도록, 옮기기 버튼은 아래 한 줄에만 둡니다
+  const to = (key, label) => `<button type="button" class="put" data-put="${key}" data-f="p${key}">${label}</button>`;
+  const bar = sel.size ? `<b>고른 ${sel.size}과목을</b>${rule.n.map((_, g) => to(g, `${"ABCDEFGH"[g]}그룹`)).join("")}${rule.n.length < E.MAX_GROUPS ? to("new", "새 그룹") : ""}${to("fix", "모두 듣는 과목")}${[...sel].some((n) => E.groupOf(rule, n) !== null) ? to("free", "그룹에서 빼기") : ""}`
+    : `<span class="hintline">과목을 누르면 여러 개를 골라 한꺼번에 옮길 수 있어요.</span>`;
   const zone = (to, list, empty) => `<div class="chips">${list.map(chip).join("") || `<span class="hintline">${empty}</span>`}</div>`;
   const groups = rule.n.map((n, g) => `<section class="zone" data-drop="${g}"><header><h4>${esc(E.groupName(model, rule, g))}</h4><label class="num"><input type="number" inputmode="numeric" min="1" max="12" value="${n ?? ""}" placeholder="?" data-num="${g}" data-f="n${g}" aria-label="${"ABCDEFGH"[g]}그룹에서 고르는 과목 수"${bad[g] ? ' aria-invalid="true"' : ""}>과목 선택</label><button type="button" class="link" data-delgroup="${g}" aria-label="${"ABCDEFGH"[g]}그룹 삭제">삭제</button></header>
-      ${zone(g, names.filter((x) => rule.set[x] === g), "과목을 여기로 끌어 오세요")}${bad[g] ? `<p class="err" role="alert">${bad[g]}</p>` : ""}${put(g, `고른 ${sel.size}과목 여기로`)}</section>`).join("");
+      ${zone(g, names.filter((x) => rule.set[x] === g), "과목을 여기로 끌어 오세요")}${bad[g] ? `<p class="err" role="alert">${bad[g]}</p>` : ""}</section>`).join("");
   const opts = E.GROUPS.map((g) => `<optgroup label="${g}">${model.ref.subjects.filter((x) => x.group === g && x.type !== "공통" && !names.includes(x.name)).map((x) => `<option>${esc(x.name)}</option>`).join("")}</optgroup>`).join("");
-  const panes = [".edit", ".tray", ".zones"], tops = panes.map((x) => $(x, d)?.scrollTop || 0);
+  const panes = [".edit", ".tray", ".zones", ".movebar"], tops = panes.map((x) => $(x, d)?.scrollTop || 0);
   d.className = "wide";
-  d.innerHTML = `<h3 id="d-title">${E.TERM_LABEL[t]} 선택 그룹</h3><p class="lead">${matchMedia("(pointer: coarse)").matches ? "과목을 길게 눌러 그룹으로 끌거나, 여러 개를 눌러 한꺼번에 옮기세요." : "과목을 그룹으로 끌어 놓거나, 여러 개를 눌러 한꺼번에 옮기세요."} 그룹마다 몇 과목을 고르는지도 적어 주세요.</p>
+  d.innerHTML = `<h3 id="d-title">${E.TERM_LABEL[t]} 선택 그룹</h3><p class="lead">${matchMedia("(pointer: coarse)").matches ? "과목을 길게 눌러 그룹으로 끌어 놓으세요." : "과목을 그룹으로 끌어 놓으세요."} 그룹마다 몇 과목을 고르는지도 적어 주세요.</p>
     <div class="edit"><section class="zone tray" data-drop="free"><header><h4>아직 나누지 않은 과목 ${free.length ? `${free.length}개` : ""}</h4>${free.length ? `<button type="button" class="link" data-split data-f="split">교과별로 나누기</button>` : ""}</header>
-      ${zone("free", free, names.length ? "모두 나눴어요" : "아래에서 과목을 추가해 주세요")}${put("free", `고른 ${sel.size}과목 빼기`)}
+      ${zone("free", free, names.length ? "모두 나눴어요" : "아래에서 과목을 추가해 주세요")}
       <select id="addrule" data-f="add" aria-label="목록에 없는 과목 추가"><option value="">목록에 없는 과목 추가</option>${opts}</select></section>
     <div class="zones">${groups}${rule.n.length < E.MAX_GROUPS ? `<button type="button" class="zone new" data-addgroup data-drop="new" data-f="g+">+ 새 그룹</button>` : ""}
-      <section class="zone" data-drop="fix"><header><h4>모두 듣는 과목</h4></header>${zone("fix", names.filter((x) => rule.set[x] === "fix"), "고르지 않고 다 같이 듣는 과목")}${put("fix", `고른 ${sel.size}과목 여기로`)}</section></div></div>
+      <section class="zone" data-drop="fix"><header><h4>모두 듣는 과목</h4></header>${zone("fix", names.filter((x) => rule.set[x] === "fix"), "고르지 않고 다 같이 듣는 과목")}</section></div></div>
+    <div class="movebar">${bar}</div>
     <div class="acts foot"><button type="button" class="btn main" data-saverule data-f="save">저장</button>${st.rules[t] ? `<button type="button" class="btn" data-norule>이 학기 그룹 지우기</button>` : ""}<button type="button" class="btn" data-close>취소</button></div>`;
   if (!d.open) d.showModal();
   panes.forEach((x, i) => { $(x, d).scrollTop = tops[i]; });
@@ -527,7 +531,7 @@ document.addEventListener("click", async (e) => {
     sync();
   } else if ("rule" in d) openRule(d.rule);
   else if ("chip" in d) { draft.sel.delete(d.chip) || draft.sel.add(d.chip); drawRule(d.f); }
-  else if ("put" in d) { moveTo([...draft.sel], d.put); drawRule("save"); }
+  else if ("put" in d) { moveTo([...draft.sel], d.put); drawRule(d.put === "new" ? `n${draft.rule.n.length - 1}` : "save"); }
   else if ("addgroup" in d) { if (draft.sel.size) moveTo([...draft.sel], "new"); else draft.rule.n.push(null); drawRule(`n${draft.rule.n.length - 1}`); }
   else if ("delgroup" in d) { dropGroup(+d.delgroup); drawRule("g+"); }
   else if ("split" in d) { splitByKind(); drawRule("save"); }

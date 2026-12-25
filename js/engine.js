@@ -212,36 +212,52 @@ export function recommend(model, { offer, dept, targets = [] }) {
 const order = { "2-1": 0, "2-2": 1, 3: 2 };
 const placeOf = (plan, name) => TERMS.find((t) => (plan[t] || []).includes(name));
 
-// ---------- 학교의 선택 규칙 ----------
-// rules = { "2-1": { n: [A묶음 수, B묶음 수...], set: { 과목: "fix"(모두 듣는 과목) | 묶음 번호 } } }
-// 나이스 시간표에는 "몇 과목을 고르는지"가 없어서 학생이 넣습니다. 넣기 전에는 아래 수로 어림합니다.
-export const DEFAULT_PICK = { "2-1": 4, "2-2": 4, 3: 5 };
-export const ruleOf = (rules, t) => rules?.[t] || { n: [DEFAULT_PICK[t]], set: {}, guess: true };
-export const groupOf = (rule, name) => (rule.set[name] === "fix" ? "fix" : Math.min(rule.set[name] || 0, rule.n.length - 1));
+// ---------- 학교의 선택 그룹 ----------
+// rules = { "2-1": { n: [2, 3], set: { 과목: 그룹 번호 | "fix"(모두 듣는 과목) } } }
+// 나이스 시간표에는 "몇 과목을 고르는지"가 없어서 학생이 넣습니다. 넣지 않은 학기는 어림하지 않고 비워 둡니다.
+export const MAX_GROUPS = 8;
+export const groupOf = (rule, name) => rule?.set[name] ?? null; // null: 어느 그룹에도 넣지 않은 과목
 export const fixedIn = (rules, t) => Object.entries(rules?.[t]?.set || {}).filter((e) => e[1] === "fix").map((e) => e[0]);
+export const members = (rule, g) => Object.keys(rule.set).filter((n) => rule.set[n] === g);
+
+/** "A그룹(수학)"처럼, 한 교과로만 된 그룹에는 교과 이름을 붙입니다. */
+export function groupName(model, rule, g) {
+  const kinds = new Set(members(rule, g).map((n) => model.byName.get(n)?.group));
+  return `${"ABCDEFGH"[g]}그룹${kinds.size === 1 ? `(${[...kinds][0]})` : ""}`;
+}
+
+/** 저장하기 전에 볼 것. 그룹마다 문제를 한 문장으로 돌려줍니다. */
+export function checkRule(rule) {
+  return rule.n.map((n, g) => {
+    const size = members(rule, g).length;
+    if (!size) return "과목을 넣어 주세요.";
+    if (!Number.isInteger(n) || n < 1) return "몇 과목을 고르는지 넣어 주세요.";
+    return n > size ? `과목이 ${size}개뿐이라 ${n}과목을 고를 수 없어요.` : "";
+  });
+}
 
 /** 내 계획에 "모두 듣는 과목"을 더한 것. 대학 조건과 순서를 따질 때 씁니다. */
 export const withFixed = (plan, rules) =>
   Object.fromEntries(TERMS.map((t) => [t, [...new Set([...fixedIn(rules, t), ...(plan[t] || [])])]]));
 
-/** 묶음별로 [담은 수, 고를 수 있는 수] */
+/** 그룹별로 [담은 수, 골라야 하는 수] */
 export function usage(plan, rules, t) {
-  const rule = ruleOf(rules, t);
-  return rule.n.map((n, g) => [(plan[t] || []).filter((x) => groupOf(rule, x) === g).length, n]);
+  const rule = rules?.[t];
+  return (rule?.n || []).map((n, g) => [(plan[t] || []).filter((x) => groupOf(rule, x) === g).length, n]);
 }
 
-/** 추천을 학교의 선택 과목 수 안에서 학기별로 담습니다. 이미 담은 과목은 건드리지 않습니다. */
+/** 추천을 그룹마다 정한 수만큼 담습니다. 그룹을 넣지 않은 학기는 비워 두고, 이미 담은 과목은 건드리지 않습니다. */
 export function autoFill(model, recs, offer, plan, rules = {}) {
   let next = Object.fromEntries(TERMS.map((t) => [t, [...(plan[t] || [])]]));
   const pick = new Map(recs.map((r) => [r.name, r]));
   const at = (n) => TERMS.find((t) => next[t].includes(n) || fixedIn(rules, t).includes(n));
+  const inGroup = (n) => TERMS.filter((t) => typeof groupOf(rules[t], n) === "number");
   const room = (t, n) => {
-    const g = groupOf(ruleOf(rules, t), n);
-    const [used, max] = usage(next, rules, t)[g] || [0, 0];
+    const [used, max] = usage(next, rules, t)[groupOf(rules[t], n)];
     return used < max;
   };
   const place = (r, trail) => {
-    if (likelyTaken(model, offer, r.name) || at(r.name)) return true;
+    if (at(r.name)) return true;
     if (trail.includes(r.name)) return false;
     const undo = next;
     next = Object.fromEntries(TERMS.map((t) => [t, [...next[t]]]));
@@ -250,19 +266,20 @@ export function autoFill(model, recs, offer, plan, rules = {}) {
     if (STRICT.has(r.subject.group)) {
       for (const p of model.before(r.name)) {
         if (!model.byName.has(p) || likelyTaken(model, offer, p)) continue;
-        // 앞 과목 자리가 없으면 이 과목도 담지 않습니다.
-        if (!at(p) && !(pick.has(p) && place(pick.get(p), [...trail, r.name]))) return fail();
-        floor = Math.max(floor, order[at(p)] + 1);
+        if (at(p) || (pick.has(p) && place(pick.get(p), [...trail, r.name]))) floor = Math.max(floor, order[at(p)] + 1);
+        // 앞 과목이 든 그룹이 다 찼으면 이 과목도 담지 않습니다. 앞 과목을 그룹에 넣지 않았으면 알 수 없으니 막지 않습니다.
+        else if (inGroup(p).length) return fail();
       }
     }
-    // 앞 과목 다음 학기에 열리면 그 학기, 아니면 같은 학기라도 열리는 학기, 2학년에 없으면 3학년
-    const terms = r.terms.length ? [...r.terms.filter((t) => order[t] >= floor), ...r.terms.filter((t) => order[t] === floor - 1)] : ["3"];
-    const t = terms.find((x) => room(x, r.name));
+    // 앞 과목 다음 학기에 열리면 그 학기, 아니면 같은 학기
+    const terms = inGroup(r.name);
+    const t = [...terms.filter((x) => order[x] >= floor), ...terms.filter((x) => order[x] === floor - 1)].find((x) => room(x, r.name));
     if (!t) return fail();
     next[t].push(r.name);
     return true;
   };
   for (const r of recs) if (r.score >= 3) place(r, []);
+  for (const r of recs) if (r.score < 3) place(r, []); // 자리가 남으면 덜 강한 추천으로 채웁니다
   return next;
 }
 
@@ -299,10 +316,12 @@ export function josa(word, pair) {
 export function warnings(model, plan, offer, rules = {}) {
   const out = [], asked = new Set();
   for (const t of TERMS) {
-    const rule = ruleOf(rules, t);
-    if (!rule.guess) usage(plan, rules, t).forEach(([used, max], g) => {
-      if (used > max) out.push({ text: `${TERM_LABEL[t]} ${rule.n.length > 1 ? `${"ABCD"[g]}묶음은` : "선택 과목은"} ${max}과목인데 ${used}과목을 담았어요. ${used - max}과목을 빼 주세요.` });
+    const rule = rules?.[t];
+    if (!rule) continue;
+    usage(plan, rules, t).forEach(([used, max], g) => {
+      if (used > max) out.push({ text: `${TERM_LABEL[t]} ${groupName(model, rule, g)}에서는 ${max}과목을 고르는데 ${used}과목을 담았어요. ${used - max}과목을 빼 주세요.` });
     });
+    for (const n of plan[t] || []) if (groupOf(rule, n) === null) out.push({ name: n, text: `${TERM_LABEL[t]}에 담은 ${josa(n, "은/는")} 어느 그룹에도 들어 있지 않아요.` });
   }
   plan = withFixed(plan, rules);
   for (const t of TERMS) for (const n of plan[t] || []) {
@@ -317,7 +336,7 @@ export function warnings(model, plan, offer, rules = {}) {
       else if (order[at] > order[t]) out.push({ name: n, text: `${josa(n, "이/가")} 앞 단계인 「${p}」보다 먼저 놓여 있어요.` });
       else if (order[at] === order[t] && t !== "3") out.push({ name: n, text: `${josa(n, "과/와")} 앞 단계인 ${josa(p, "이/가")} 같은 학기예요.` });
     }
-    if (t !== "3" && !offer.terms(n).includes(t) && !offer.missing.includes(t === "2-1" ? 1 : 2))
+    if (t !== "3" && groupOf(rules?.[t], n) === null && !offer.terms(n).includes(t) && !offer.missing.includes(t === "2-1" ? 1 : 2))
       out.push({ name: n, text: `${josa(n, "은/는")} 이 학교 ${TERM_LABEL[t]} 시간표에서 보이지 않았어요.` });
   }
   return out;
@@ -366,10 +385,11 @@ export function encodeState(st) {
   if (st.targets?.length) p.set("u", st.targets.join("|"));
   for (const t of TERMS) if (st.plan?.[t]?.length) p.set("p" + t, st.plan[t].join("|"));
   if (st.auto?.length) p.set("a", st.auto.join("|"));
+  if (st.example) p.set("x", "1");
   if (st.plan && planned(st.plan).size) p.set("v", "2");
   for (const t of TERMS) {
     const r = st.rules?.[t];
-    if (r) p.set("r" + t, [r.n.join(","), ...Object.entries(r.set).map(([k, v]) => `${v === "fix" ? "f" : v}${k}`)].join("|"));
+    if (r) p.set("g" + t, [r.n.join(","), ...Object.entries(r.set).map(([k, v]) => `${v === "fix" ? "f" : v}${k}`)].join("|"));
   }
   return p.toString();
 }
@@ -378,12 +398,15 @@ export function decodeState(str) {
   const list = (k) => (p.get(k) || "").split("|").filter(Boolean);
   const rules = {};
   for (const t of TERMS) {
-    const [n, ...set] = list("r" + t);
+    const old = !p.has("g" + t); // r로 시작하는 예전 주소는 적지 않은 과목이 모두 첫 묶음이었습니다
+    const [n, ...set] = (p.get((old ? "r" : "g") + t) ?? "").split("|");
     const num = (n || "").split(",").map(Number);
-    if (!n || num.length > 4 || num.some((x) => !Number.isInteger(x) || x < 0 || x > 12)) continue;
-    rules[t] = { n: num, set: Object.fromEntries(set.filter((x) => /^[f1-3]/.test(x)).map((x) => [x.slice(1), x[0] === "f" ? "fix" : +x[0]])) };
+    const fixedOnly = n === "" && set.length > 0;
+    if (!fixedOnly && (!n || num.length > MAX_GROUPS || num.some((x) => !Number.isInteger(x) || x < 0 || x > 12))) continue;
+    rules[t] = { n: fixedOnly ? [] : num, set: Object.fromEntries(set.filter((x) => x[0] === "f" || (!fixedOnly && +x[0] < num.length)).map((x) => [x.slice(1), x[0] === "f" ? "fix" : +x[0]])) };
+    if (old) rules[t].old = true;
   }
-  return { school: p.get("s") || "", dept: p.get("d") || "", targets: list("u"), plan: Object.fromEntries(TERMS.map((t) => [t, list("p" + t)])), auto: list("a"), rules,
+  return { school: p.get("s") || "", dept: p.get("d") || "", targets: list("u"), plan: Object.fromEntries(TERMS.map((t) => [t, list("p" + t)])), auto: list("a"), rules, ...(p.has("x") ? { example: true } : {}),
     ...(!p.has("v") && !p.has("a") && TERMS.some((t) => p.has("p" + t)) ? { old: true } : {}) }; // old: 자동 담기 기록이 없던 때 저장한 주소
 }
 export function allTargets(ref) {

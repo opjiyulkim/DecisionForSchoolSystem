@@ -25,6 +25,11 @@ function restore(text) {
   if (!model.ref.departments.some((d) => d.name === st.dept)) st.dept = "";
   st.targets = st.targets.filter((id) => targets.some((t) => t.id === id)).slice(0, 3);
   for (const r of Object.values(st.rules)) for (const n of Object.keys(r.set)) if (!ok(n)) delete r.set[n];
+  if (school) for (const [t, r] of Object.entries(st.rules)) if (r.old) {
+    const o = E.schoolOffer(model, school);
+    for (const n of [...(t === "2-1" ? o.s1 : t === "2-2" ? o.s2 : []), ...st.plan[t]]) r.set[n] ??= 0;
+    delete r.old;
+  }
   if (st.old) {
     // 자동으로 담은 기록이 없던 때의 계획은, 그때 추천에 있던 과목을 자동으로 담은 것으로 봅니다.
     const d = model.ref.departments.find((x) => x.name === st.dept);
@@ -38,6 +43,15 @@ function restore(text) {
   $("#q-school").value = school ? school[0] : "";
   $("#q-dept").value = st.dept;
   sync(false);
+}
+
+// 학교를 다시 골라도 그룹을 또 만들지 않도록 학교별로 저장합니다.
+const RULES = `${KEY}-rules`;
+function savedRules() {
+  try { return JSON.parse(localStorage.getItem(RULES)) || {}; } catch { return {}; }
+}
+function keepRules() {
+  try { localStorage.setItem(RULES, JSON.stringify({ ...savedRules(), [st.school]: E.encodeState({ rules: st.rules }) })); } catch { /* 저장소를 못 쓰는 환경 */ }
 }
 
 function sync(save = true) {
@@ -128,7 +142,7 @@ function combos() {
     },
     pick: (x, input) => {
       input.value = x.s[0];
-      if (st.school !== x.s[3]) { st.school = x.s[3]; st.plan = emptyPlan(); st.auto = []; st.rules = {}; notice = null; opened.clear(); }
+      if (st.school !== x.s[3]) { st.school = x.s[3]; st.plan = emptyPlan(); st.auto = []; st.rules = E.decodeState(savedRules()[st.school] || "").rules; delete st.example; notice = null; opened.clear(); }
       sync();
     },
     clear: () => { st.school = ""; sync(); },
@@ -185,47 +199,46 @@ function brief(reasons) {
   return [univ.length && `${univ.join("·")} 권장`, reasons.some((r) => r.endsWith("관련 과목")) && "학과 관련", next[0]].filter(Boolean).join(", ");
 }
 
-const letter = (g) => `${"ABCD"[g]}묶음`;
-
-function row(name, term, reasons) {
-  const rule = E.ruleOf(st.rules, term), group = rule.n.length > 1 ? ` · ${letter(E.groupOf(rule, name))}` : "";
+function row(name, term, reasons, rec) {
   const s = model.byName.get(name), on = st.plan[term].includes(name);
   const why = reasons?.length ? `<p class="why">${esc(brief(reasons))}</p>` : "";
   return `<li class="sub${on ? " on" : ""}" style="--c:${color(s.group)}">
     <button type="button" class="tick" data-toggle="${esc(name)}" data-term="${term}" data-f="t|${term}|${esc(name)}" aria-pressed="${on}" aria-label="${esc(name)} ${E.TERM_LABEL[term]}에 담기"><i>✓</i></button>
-    <div><button type="button" class="name" data-info="${esc(name)}" data-f="n|${term}|${esc(name)}">${esc(name)}<small>${typeTag(s)}${group}</small></button>${why}</div></li>`;
+    <div><button type="button" class="name" data-info="${esc(name)}" data-f="n|${term}|${esc(name)}">${esc(name)}<small>${typeTag(s)}</small>${rec ? `<em>추천</em>` : ""}</button>${why}</div></li>`;
 }
 
 function board(recs) {
   const why = new Map(recs.map((r) => [r.name, r.reasons]));
   const good = recs.filter((r) => r.score >= 3);
   const mine = E.planned(E.withFixed(st.plan, st.rules));
-  const next = E.autoFill(model, recs, offer, st.plan, st.rules), fits = E.planned(next);
+  const next = E.autoFill(model, recs, offer, st.plan, st.rules);
+  const byGroup = (a, b) => E.GROUPS.indexOf(model.byName.get(a).group) - E.GROUPS.indexOf(model.byName.get(b).group);
+  const more = (key, title, names, open) => names.length ? `<details data-more="${key}"${opened.has(key) || open ? " open" : ""}><summary>${title} ${names.length}개</summary><ul class="subs">${names.map((n) => row(n, key.slice(1), why.get(n))).join("")}</ul></details>` : "";
   const cols = E.TERMS.map((t) => {
-    const picked = st.plan[t];
-    const isRec = (r) => (t === "3" ? !r.terms.length : r.terms.includes(t));
-    const top = [...picked, ...next[t].filter((n) => !picked.includes(n))], fixed = E.fixedIn(st.rules, t);
-    const over = good.filter((r) => isRec(r) && !mine.has(r.name) && !fits.has(r.name)).map((r) => r.name);
-    const elsewhere = good.filter((r) => isRec(r) && !top.includes(r.name)).map((r) => r.name);
-    const spare = over.length ? `<details data-more="o${t}"${opened.has("o" + t) ? " open" : ""}><summary>고를 수가 차서 뺀 추천 ${over.length}개</summary><ul class="subs">${over.map((n) => row(n, t, why.get(n))).join("")}</ul></details>` : "";
-    let more = "";
-    if (t !== "3") {
-      const set = t === "2-1" ? offer.s1 : offer.s2;
-      const rest = [...set].filter((n) => !top.includes(n) && !over.includes(n) && !fixed.includes(n)).sort((a, b) => E.GROUPS.indexOf(model.byName.get(a).group) - E.GROUPS.indexOf(model.byName.get(b).group));
-      if (rest.length) more = `<details data-more="${t}"${opened.has(t) || !top.length ? " open" : ""}><summary>${top.length ? "이 학기에 열리는 다른 과목" : "이 학기에 열리는 과목"} ${rest.length}개</summary><ul class="subs">${rest.map((n) => row(n, t, elsewhere.includes(n) ? why.get(n) : null)).join("")}</ul></details>`;
-    } else {
-      const opts = E.GROUPS.map((g) => `<optgroup label="${g}">${model.ref.subjects.filter((s) => s.group === g && s.type !== "공통" && !mine.has(s.name)).map((s) => `<option>${esc(s.name)}</option>`).join("")}</optgroup>`).join("");
-      more = `<div class="addsub"><select id="add3" aria-label="3학년에 다른 과목 추가"><option value="">다른 과목 추가하기</option>${opts}</select></div>`;
+    const picked = st.plan[t], rule = st.rules[t], fixed = E.fixedIn(st.rules, t), name = E.TERM_LABEL[t];
+    const listed = t === "2-1" ? [...offer.s1] : t === "2-2" ? [...offer.s2] : [];
+    const gap = offer.missing.includes(t === "2-1" ? 1 : t === "2-2" ? 2 : 0) ? `<p class="blank">나이스에 이 학기 시간표가 없어요. 학교 편제표를 보고 과목을 추가해 주세요.</p>` : "";
+    if (!rule) {
+      const recd = good.filter((r) => (t === "3" ? !r.terms.length : r.terms.includes(t)) && !mine.has(r.name)).map((r) => r.name);
+      const rest = listed.filter((n) => !picked.includes(n) && !recd.includes(n)).sort(byGroup);
+      return `<div class="term"><header><h3>${name}</h3><span>${picked.length ? `${picked.length}과목 담음` : ""}</span></header>${gap}
+        <div class="ask"><p>몇 과목을 고르는지 넣으면 그 안에서 추천해요. 학교 편제표나 수강 신청 안내에 "택 2"처럼 적혀 있어요.</p><button type="button" class="btn main" data-rule="${t}" data-f="rule|${t}">선택 그룹 만들기</button></div>
+        <ul class="subs">${picked.map((n) => row(n, t, why.get(n))).join("")}</ul>${more(`r${t}`, "진로와 관련된 과목", recd)}${more(`o${t}`, "이 학기에 열리는 다른 과목", rest)}</div>`;
     }
-    const gap = offer.missing.includes(t === "2-1" ? 1 : t === "2-2" ? 2 : 0);
-    const blank = gap ? `<p class="blank">나이스에 이 학기 시간표가 없어요. 학교 편제표를 확인해 주세요.</p>`
-      : t === "3" && !top.length ? `<p class="blank">학과를 고르면 3학년에 이어서 들을 과목을 추천해요.</p>` : "";
-    const rule = E.ruleOf(st.rules, t), use = E.usage(st.plan, st.rules, t), total = rule.n.reduce((a, b) => a + b, 0);
-    const count = rule.guess ? `${picked.length}과목 담음` : `${total}과목 중 ${picked.length}과목 담음`;
-    const say = rule.guess ? `${total}과목을 고른다고 어림했어요.` : use.length > 1 ? use.map(([a, b], g) => `<b${a > b ? ' class="bad"' : ""}>${letter(g)} ${a}/${b}</b>`).join(" ") : `우리 학교는 ${total}과목을 골라요.`;
-    const pick = `<div class="pick"><span>${say}</span><button type="button" class="link" data-rule="${t}" data-f="rule|${t}" aria-label="${E.TERM_LABEL[t]} 선택 과목 수 ${rule.guess ? "넣기" : "고치기"}">${rule.guess ? "우리 학교 수 넣기" : "고치기"}</button></div>`;
+    const use = E.usage(st.plan, st.rules, t);
+    const groups = rule.n.map((n, g) => {
+      const all = E.members(rule, g).sort(byGroup), top = all.filter((x) => next[t].includes(x)), rest = all.filter((x) => !top.includes(x));
+      const [used] = use[g], left = n - used;
+      const state = left > 0 ? `${left}과목 더 골라요` : left < 0 ? `${-left}과목 넘쳤어요` : "다 골랐어요";
+      const line = (x) => row(x, t, why.get(x), top.includes(x) && !picked.includes(x));
+      return `<section class="grp"><h4><span>${esc(E.groupName(model, rule, g))} <b>${all.length}과목 중 택${n}</b></span><span class="${left < 0 ? "bad" : left ? "" : "full"}">${state}</span></h4><ul class="subs">${[...top, ...(all.length <= 8 ? rest : [])].map(line).join("")}</ul>${all.length > 8 ? more(`${"abcdefgh"[g]}${t}`, "이 그룹의 다른 과목", rest, !top.length) : ""}</section>`;
+    }).join("");
+    const lost = picked.filter((n) => E.groupOf(rule, n) === null), out = listed.filter((n) => E.groupOf(rule, n) === null);
     const must = fixed.length ? `<p class="must">모두 듣는 과목: ${fixed.map((n) => `<button type="button" class="link" data-info="${esc(n)}">${esc(n)}</button>`).join(", ")}</p>` : "";
-    return `<div class="term"><header><h3>${E.TERM_LABEL[t]}</h3><span>${count}</span></header>${pick}${must}${blank}<ul class="subs">${top.map((n) => row(n, t, why.get(n))).join("")}</ul>${spare}${more}</div>`;
+    const total = rule.n.reduce((a, b) => a + b, 0), done = use.reduce((a, [b]) => a + b, 0);
+    return `<div class="term"><header><h3>${name}</h3><span>${total}과목 중 ${done}과목 담음</span></header>${gap}<div class="pick"><span>그룹 ${rule.n.length}개</span><button type="button" class="link" data-rule="${t}" data-f="rule|${t}" aria-label="${name} 선택 그룹 고치기">그룹 고치기</button></div>${must}${groups}
+      ${lost.length ? `<section class="grp"><h4><span>그룹에 없는데 담은 과목</span></h4><ul class="subs">${lost.map((n) => row(n, t, why.get(n))).join("")}</ul></section>` : ""}
+      ${out.length ? `<p class="must">그룹에 넣지 않아 추천에서 빠진 과목: ${out.sort(byGroup).map((n) => `<button type="button" class="link" data-info="${esc(n)}">${esc(n)}</button>`).join(", ")}</p>` : ""}</div>`;
   }).join("");
   const warn = E.warnings(model, st.plan, offer, st.rules);
   const hint = dept
@@ -237,12 +250,13 @@ function board(recs) {
   const own = notice ? notice.mine.filter((n) => E.planned(st.plan).has(n)) : [];
   if (own.length) said.push(`직접 담은 ${own.map(esc).join(", ")}${E.josa(own.at(-1), "은/는").slice(-1)} 그대로 뒀어요. <button type="button" class="link" data-dropown>이 과목도 빼기</button>`);
   const kept = said.length ? `<p class="note" role="status">${said.join("<br>")}</p>` : "";
+  const sample = st.example ? `<p class="note">둘러보기용 예시예요. 그룹과 숫자는 지어낸 값이라 ${esc(offer.name)}의 실제 편제와 달라요. "그룹 고치기"로 바꿀 수 있어요.</p>` : "";
   const voc = offer.kind === "특성화고" ? `<p class="note">특성화고는 전문교과 비중이 커서, 이 추천은 보통교과 중심으로만 봐 주세요.</p>` : "";
   const gap = offer.missing.length ? `<p class="note">이 학교는 나이스에 ${offer.missing.join("·")}학기 시간표가 올라와 있지 않아요. 그 학기에 열리는 과목이 추천의 3학년 칸에 나타날 수 있으니 학교 편제표와 함께 봐 주세요.</p>` : "";
   const etc = offer.etc.length ? `<p class="etc">그 밖에 시간표에 보이는 과목: ${esc(offer.etc.slice(0, 24).join(", "))}${offer.etc.length > 24 ? " 등" : ""}</p>` : "";
   return `<section id="sec-plan"><div class="sec-head"><div><h2>${esc(offer.name)} 학기별 과목 계획${dept ? ` — ${esc(dept.name)}` : ""}</h2><p>${hint}</p></div>
-    <div class="acts">${good.length ? `<button type="button" class="btn main" data-fill data-f="fill">추천대로 담기</button>` : ""}${E.planned(st.plan).size ? `<button type="button" class="btn" data-clear data-f="clear">비우기</button><button type="button" class="btn" data-copy data-f="copy">링크 복사</button><button type="button" class="btn" data-print>인쇄</button>` : ""}</div></div>
-    ${kept}${gap}${voc}<div class="board">${cols}</div>${etc}
+    <div class="acts">${good.length && Object.keys(st.rules).length ? `<button type="button" class="btn main" data-fill data-f="fill">추천대로 담기</button>` : ""}${E.planned(st.plan).size ? `<button type="button" class="btn" data-clear data-f="clear">비우기</button><button type="button" class="btn" data-copy data-f="copy">링크 복사</button><button type="button" class="btn" data-print>인쇄</button>` : ""}</div></div>
+    ${sample}${kept}${gap}${voc}<div class="board">${cols}</div>${etc}
     ${warn.length ? `<ul class="warns">${warn.map((w) => `<li>${esc(w.text)}</li>`).join("")}</ul>` : ""}</section>`;
 }
 
@@ -314,56 +328,160 @@ function info(name) {
     ["자세히", `선택 과목 안내서 ${s.page}쪽`],
   ].filter(Boolean);
   const d = $("#detail");
+  d.className = "";
   d.innerHTML = `<h3 id="d-title">${esc(name)}</h3><dl>${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl>
     <div class="acts">${fixed ? "" : place ? `<button type="button" class="btn" data-toggle="${esc(name)}" data-term="${place}">계획에서 빼기</button>`
       : (t.length ? t : ["3"]).map((x) => `<button type="button" class="btn main" data-toggle="${esc(name)}" data-term="${x}">${E.TERM_LABEL[x]}에 담기</button>`).join("")}<button type="button" class="btn" data-close>닫기</button></div>`;
   if (!d.open) d.showModal();
 }
 
-// ---------- 학교의 선택 규칙 넣기 ----------
-function ruleSubjects(t) {
-  const recs = E.recommend(model, { offer, dept, targets: chosen });
-  const names = t === "3" ? [...st.plan[t], ...recs.filter((r) => r.score >= 3 && !r.terms.length).map((r) => r.name)] : [...(t === "2-1" ? offer.s1 : offer.s2), ...st.plan[t]];
-  const at = (n) => model.ref.subjects.indexOf(model.byName.get(n));
-  return [...new Set([...names, ...Object.keys(draft.rule.set)])].sort((a, b) => at(a) - at(b));
-}
+// ---------- 선택 그룹 만들기 ----------
+// draft = { t, rule, extra: 이 창에서 추가한 과목, sel: 눌러서 고른 과목, tried: 저장을 눌러 봤는지 }
+const subjectOrder = (a, b) => model.ref.subjects.indexOf(model.byName.get(a)) - model.ref.subjects.indexOf(model.byName.get(b));
 
 function openRule(t) {
-  const { n, set } = E.ruleOf(st.rules, t);
-  draft = { t, rule: { n: [...n], set: { ...set } } };
+  const now = st.rules[t] || { n: [null], set: {} };
+  const recs = E.recommend(model, { offer, dept, targets: chosen });
+  const base = t === "3" ? recs.filter((r) => r.score >= 3 && !r.terms.length).map((r) => r.name) : [...(t === "2-1" ? offer.s1 : offer.s2)];
+  draft = { t, rule: { n: [...now.n], set: { ...now.set } }, base: [...new Set([...base, ...st.plan[t]])], sel: new Set(), tried: false };
   drawRule();
 }
 
 function drawRule(focus) {
-  const { t, rule } = draft, d = $("#detail"), many = rule.n.length > 1;
-  const count = rule.n.map((n, g) => `<div class="cnt"><b>${many ? letter(g) : "고르는 과목"}</b><button type="button" data-step="${g}|-1" data-f="s${g}-" aria-label="${many ? letter(g) : "고르는 과목"} 하나 줄이기"${n < 1 ? " disabled" : ""}>−</button><output>${n}과목</output><button type="button" data-step="${g}|1" data-f="s${g}+" aria-label="${many ? letter(g) : "고르는 과목"} 하나 늘리기"${n > 11 ? " disabled" : ""}>+</button></div>`).join("");
-  const list = ruleSubjects(t).map((name) => {
-    const g = E.groupOf(rule, name);
-    return `<li><label><span>${esc(name)}</span><select data-set="${esc(name)}" data-f="g|${esc(name)}">${rule.n.map((_, i) => `<option value="${i}"${g === i ? " selected" : ""}>${many ? letter(i) : "고르는 과목"}</option>`).join("")}<option value="fix"${g === "fix" ? " selected" : ""}>모두 듣는 과목</option></select></label></li>`;
-  }).join("");
-  const top = $(".rules", d)?.scrollTop || 0;
-  d.innerHTML = `<h3 id="d-title">${E.TERM_LABEL[t]} 선택 과목 수</h3><p class="lead">학교 편제표나 수강 신청 안내에 적힌 "택 3" 같은 숫자를 넣어 주세요. 나이스 자료에는 이 숫자가 없어요.</p>
-    ${count}<div class="acts">${rule.n.length < 4 ? `<button type="button" class="link" data-group="1" data-f="g+">묶음 나누기</button>` : ""}${many ? `<button type="button" class="link" data-group="-1" data-f="g-">마지막 묶음 없애기</button>` : ""}</div>
-    ${list ? `<p class="lead">모두 듣는 과목은 수에서 빠져요.${many ? " 과목마다 어느 묶음인지 골라 주세요." : ""}</p><ul class="rules">${list}</ul>` : ""}
-    <div class="acts"><button type="button" class="btn main" data-saverule>저장</button>${st.rules[t] ? `<button type="button" class="btn" data-noguess>숫자 지우기</button>` : ""}<button type="button" class="btn" data-close>닫기</button></div>`;
+  const { t, rule, sel } = draft, d = $("#detail");
+  const names = [...new Set([...draft.base, ...Object.keys(rule.set)])].sort(subjectOrder), free = names.filter((n) => E.groupOf(rule, n) === null);
+  const bad = draft.tried ? E.checkRule(rule) : [];
+  const chip = (n) => `<button type="button" class="chip${sel.has(n) ? " sel" : ""}" style="--c:${color(model.byName.get(n).group)}" data-chip="${esc(n)}" data-f="c|${esc(n)}" aria-pressed="${sel.has(n)}">${esc(n)}</button>`;
+  const put = (to, label) => sel.size ? `<button type="button" class="put" data-put="${to}" data-f="p${to}">${label}</button>` : "";
+  const zone = (to, list, empty) => `<div class="chips">${list.map(chip).join("") || `<span class="hintline">${empty}</span>`}</div>`;
+  const groups = rule.n.map((n, g) => `<section class="zone" data-drop="${g}"><header><h4>${esc(E.groupName(model, rule, g))}</h4><label class="num"><input type="number" inputmode="numeric" min="1" max="12" value="${n ?? ""}" placeholder="?" data-num="${g}" data-f="n${g}" aria-label="${"ABCDEFGH"[g]}그룹에서 고르는 과목 수"${bad[g] ? ' aria-invalid="true"' : ""}>과목 선택</label><button type="button" class="link" data-delgroup="${g}" aria-label="${"ABCDEFGH"[g]}그룹 삭제">삭제</button></header>
+      ${zone(g, names.filter((x) => rule.set[x] === g), "과목을 여기로 끌어 오세요")}${bad[g] ? `<p class="err" role="alert">${bad[g]}</p>` : ""}${put(g, `고른 ${sel.size}과목 여기로`)}</section>`).join("");
+  const opts = E.GROUPS.map((g) => `<optgroup label="${g}">${model.ref.subjects.filter((x) => x.group === g && x.type !== "공통" && !names.includes(x.name)).map((x) => `<option>${esc(x.name)}</option>`).join("")}</optgroup>`).join("");
+  const top = $(".edit", d)?.scrollTop || 0, side = $(".tray", d)?.scrollTop || 0;
+  d.className = "wide";
+  d.innerHTML = `<h3 id="d-title">${E.TERM_LABEL[t]} 선택 그룹</h3><p class="lead">${matchMedia("(pointer: coarse)").matches ? "과목을 길게 눌러 그룹으로 끌거나, 여러 개를 눌러 한꺼번에 옮기세요." : "과목을 그룹으로 끌어 놓거나, 여러 개를 눌러 한꺼번에 옮기세요."} 그룹마다 몇 과목을 고르는지도 적어 주세요.</p>
+    <div class="edit"><section class="zone tray" data-drop="free"><header><h4>아직 나누지 않은 과목 ${free.length ? `${free.length}개` : ""}</h4>${free.length ? `<button type="button" class="link" data-split data-f="split">교과별로 나누기</button>` : ""}</header>
+      ${zone("free", free, names.length ? "모두 나눴어요" : "아래에서 과목을 추가해 주세요")}${put("free", `고른 ${sel.size}과목 빼기`)}
+      <select id="addrule" data-f="add" aria-label="목록에 없는 과목 추가"><option value="">목록에 없는 과목 추가</option>${opts}</select></section>
+    <div class="zones">${groups}${rule.n.length < E.MAX_GROUPS ? `<button type="button" class="zone new" data-addgroup data-drop="new" data-f="g+">+ 새 그룹</button>` : ""}
+      <section class="zone" data-drop="fix"><header><h4>모두 듣는 과목</h4></header>${zone("fix", names.filter((x) => rule.set[x] === "fix"), "고르지 않고 다 같이 듣는 과목")}${put("fix", `고른 ${sel.size}과목 여기로`)}</section></div></div>
+    <div class="acts foot"><button type="button" class="btn main" data-saverule data-f="save">저장</button>${st.rules[t] ? `<button type="button" class="btn" data-norule>이 학기 그룹 지우기</button>` : ""}<button type="button" class="btn" data-close>취소</button></div>`;
   if (!d.open) d.showModal();
-  const ul = $(".rules", d);
-  if (ul) ul.scrollTop = top;
-  if (focus) (d.querySelector(`[data-f="${CSS.escape(focus)}"]:not(:disabled)`) || $("[data-saverule]", d)).focus({ preventScroll: true });
+  $(".edit", d).scrollTop = top;
+  $(".tray", d).scrollTop = side;
+  if (focus) (d.querySelector(`[data-f="${CSS.escape(focus)}"]`) || $("[data-saverule]", d)).focus({ preventScroll: true });
 }
 
-function saveRule(rule) {
-  const { t } = draft;
-  if (rule) {
-    for (const [k, v] of Object.entries(rule.set)) if (v !== "fix" && (v < 1 || v >= rule.n.length)) delete rule.set[k];
-    st.rules[t] = rule;
-  } else delete st.rules[t];
-  const fixed = new Set(E.TERMS.flatMap((x) => E.fixedIn(st.rules, x)));
-  st.plan = E.dropAuto(st.plan, [...fixed]);
+function moveTo(names, to) {
+  const { rule } = draft;
+  if (to === "new") {
+    if (rule.n.length >= E.MAX_GROUPS) return;
+    to = rule.n.push(null) - 1;
+  }
+  for (const n of names) {
+    if (to === "free") { delete rule.set[n]; if (!draft.base.includes(n)) draft.base.push(n); }
+    else rule.set[n] = to === "fix" ? "fix" : +to;
+  }
+  draft.sel.clear();
+}
+
+function dropGroup(g) {
+  const { rule } = draft;
+  moveTo(E.members(rule, g), "free");
+  rule.n.splice(g, 1);
+  for (const [k, v] of Object.entries(rule.set)) if (v !== "fix" && v > g) rule.set[k] = v - 1;
+}
+
+// 교과가 같은 과목끼리 새 그룹으로 묶습니다. 몇 과목을 고르는지는 비워 둡니다.
+function splitByKind() {
+  const { rule, base } = draft;
+  for (const kind of E.GROUPS) {
+    const list = base.filter((n) => E.groupOf(rule, n) === null && model.byName.get(n).group === kind);
+    if (list.length < 2) continue;
+    const empty = rule.n.findIndex((_, g) => !E.members(rule, g).length);
+    if (empty < 0 && rule.n.length >= E.MAX_GROUPS) break;
+    moveTo(list, empty < 0 ? "new" : empty);
+  }
+}
+
+function saveRule() {
+  const { t, rule } = draft;
+  // 손대지 않은 빈 그룹은 버립니다
+  for (let g = rule.n.length - 1; g >= 0; g--) if (rule.n[g] === null && !E.members(rule, g).length) dropGroup(g);
+  draft.tried = true;
+  const wrong = E.checkRule(rule).findIndex(Boolean);
+  if (wrong >= 0) return drawRule(`n${wrong}`);
+  if (!Object.keys(rule.set).length) { rule.n = [null]; return drawRule("n0"); }
+  st.rules[t] = rule;
+  applyRules();
+}
+
+function applyRules() {
+  delete st.example;
+  st.plan = E.dropAuto(st.plan, E.TERMS.flatMap((x) => E.fixedIn(st.rules, x)));
   if (st.auto.length) fill();
   $("#detail").close();
+  keepRules();
   sync();
 }
+
+// 끌어서 옮기기: 마우스는 바로, 손가락은 길게 눌렀을 때 시작합니다. (짧게 밀면 화면이 스크롤됩니다)
+let drag = null, justDragged = false;
+function startDrag() {
+  const { chip, x, y } = drag, name = chip.dataset.chip;
+  drag.names = draft.sel.has(name) ? [...draft.sel] : [name];
+  drag.ghost = document.createElement("div");
+  drag.ghost.className = "ghost";
+  drag.ghost.textContent = drag.names.length > 1 ? `${name} 외 ${drag.names.length - 1}과목` : name;
+  $("#detail").append(drag.ghost);
+  for (const c of document.querySelectorAll("[data-chip]")) if (drag.names.includes(c.dataset.chip)) c.classList.add("away");
+  moveDrag(x, y);
+}
+function moveDrag(x, y) {
+  drag.x = x; drag.y = y;
+  const box = $("#detail").getBoundingClientRect(), edit = $(".edit").getBoundingClientRect();
+  drag.ghost.style.transform = `translate(${x - box.left + 10}px, ${y - box.top - 44}px)`;
+  drag.over?.classList.remove("over");
+  drag.over = document.elementFromPoint(x, y)?.closest("[data-drop]");
+  drag.over?.classList.add("over");
+  drag.scroll = y < edit.top + 50 ? -9 : y > edit.bottom - 50 ? 9 : 0;
+  if (drag.scroll && !drag.raf) drag.raf = requestAnimationFrame(autoScroll);
+}
+function autoScroll() {
+  if (!drag) return;
+  drag.raf = 0;
+  if (!drag.scroll) return;
+  $(".edit").scrollTop += drag.scroll;
+  moveDrag(drag.x, drag.y);
+}
+function endDrag(drop) {
+  if (!drag) return;
+  const { ghost, over, names, timer } = drag;
+  clearTimeout(timer);
+  drag = null;
+  if (!ghost) return;
+  ghost.remove();
+  justDragged = true;
+  setTimeout(() => { justDragged = false; });
+  if (drop && over) moveTo(names, over.dataset.drop);
+  drawRule();
+}
+document.addEventListener("pointerdown", (e) => {
+  const chip = e.target.closest?.("[data-chip]");
+  if (!chip || e.button || drag) return;
+  drag = { chip, id: e.pointerId, x: e.clientX, y: e.clientY, touch: e.pointerType !== "mouse" };
+  if (drag.touch) drag.timer = setTimeout(() => { if (drag) startDrag(); }, 260);
+});
+document.addEventListener("pointermove", (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (drag.ghost) return moveDrag(e.clientX, e.clientY);
+  if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+  if (drag.touch) endDrag(false); else startDrag();
+});
+document.addEventListener("pointerup", (e) => { if (e.pointerId === drag?.id) endDrag(true); });
+document.addEventListener("pointercancel", (e) => { if (e.pointerId === drag?.id) endDrag(false); });
+document.addEventListener("touchmove", (e) => { if (drag?.ghost) e.preventDefault(); }, { passive: false });
+document.addEventListener("contextmenu", (e) => { if (e.target.closest?.("[data-chip]") && (drag?.touch || drag?.ghost)) e.preventDefault(); });
 
 function fill() {
   const own = E.dropAuto(st.plan, st.auto), kept = E.planned(own);
@@ -374,7 +492,7 @@ function fill() {
 function notes() {
   $("#notes").innerHTML = `<h2>꼭 확인하세요</h2><ul>
     <li>개설 과목은 ${model.year}학년도 2학년 시간표에서 4월과 10월 각 2주를 뽑은 것이에요. 빠진 과목이 있을 수 있고, 내년 편제는 달라질 수 있어요. 최종 선택은 학교 편제표와 선생님 안내를 따르세요.</li>
-    <li>학교가 정한 필수 과목인지, 몇 과목을 고르는지는 시간표에 나오지 않아요. 학기마다 "우리 학교 수 넣기"로 넣으면 추천이 그 수에 맞춰져요.</li>
+    <li>학교가 정한 필수 과목인지, 몇 과목을 고르는지는 시간표에 나오지 않아요. 학기마다 "선택 그룹 만들기"에서 넣으면 추천이 그 수에 맞춰져요.</li>
     <li>대학 권장과목은 2028학년도 기준이에요. 2027년에 입학하는 학생은 2030학년도 대입을 치르므로 바뀔 수 있어요.</li>
     <li>학교에 없는 과목은 온라인학교나 공동교육과정으로 들을 수 있는지 학교에 물어보세요.</li></ul>
     <p><a class="btn" href="${BOT}" target="_blank" rel="noopener">AI 챗봇에게 이어서 묻기</a></p>
@@ -396,8 +514,9 @@ function toggle(name, term) {
 }
 
 document.addEventListener("click", async (e) => {
-  if (e.target === $("#detail")) return $("#detail").close();
-  const b = e.target.closest("[data-toggle],[data-info],[data-fill],[data-clear],[data-copy],[data-print],[data-tab],[data-untarget],[data-close],[data-example],[data-rule],[data-step],[data-group],[data-saverule],[data-noguess],[data-dropown]");
+  if (justDragged) return;
+  if (e.target === $("#detail")) return $("#detail").className !== "wide" && $("#detail").close(); // 그룹을 만들다가 바깥을 눌러 잃지 않게
+  const b = e.target.closest("[data-toggle],[data-info],[data-fill],[data-clear],[data-copy],[data-print],[data-tab],[data-untarget],[data-close],[data-example],[data-rule],[data-chip],[data-put],[data-addgroup],[data-delgroup],[data-split],[data-saverule],[data-norule],[data-dropown]");
   if (!b) return;
   const d = b.dataset;
   if ("toggle" in d) { toggle(d.toggle, d.term); if (b.closest("dialog")) $("#detail").close(); }
@@ -407,10 +526,13 @@ document.addEventListener("click", async (e) => {
     fill();
     sync();
   } else if ("rule" in d) openRule(d.rule);
-  else if ("step" in d) { const [g, by] = d.step.split("|").map(Number); draft.rule.n[g] = Math.min(12, Math.max(0, draft.rule.n[g] + by)); drawRule(d.f); }
-  else if ("group" in d) { if (d.group === "1") draft.rule.n.push(1); else draft.rule.n.pop(); drawRule(d.f); }
-  else if ("saverule" in d) saveRule(draft.rule);
-  else if ("noguess" in d) saveRule(null);
+  else if ("chip" in d) { draft.sel.delete(d.chip) || draft.sel.add(d.chip); drawRule(d.f); }
+  else if ("put" in d) { moveTo([...draft.sel], d.put); drawRule("save"); }
+  else if ("addgroup" in d) { if (draft.sel.size) moveTo([...draft.sel], "new"); else draft.rule.n.push(null); drawRule(`n${draft.rule.n.length - 1}`); }
+  else if ("delgroup" in d) { dropGroup(+d.delgroup); drawRule("g+"); }
+  else if ("split" in d) { splitByKind(); drawRule("save"); }
+  else if ("saverule" in d) saveRule();
+  else if ("norule" in d) { delete st.rules[draft.t]; applyRules(); }
   else if ("dropown" in d) { st.plan = E.dropAuto(st.plan, notice.mine); notice = null; sync(); }
   else if ("clear" in d) { st.plan = emptyPlan(); st.auto = []; sync(); }
   else if ("print" in d) print();
@@ -418,7 +540,12 @@ document.addEventListener("click", async (e) => {
   else if ("untarget" in d) { st.targets = st.targets.filter((x) => x !== d.untarget); notice = null; sync(); }
   else if ("example" in d) {
     const s = E.searchSchools(model, "가락고")[0];
-    restore(E.encodeState({ school: s[3], dept: "기계공학과", targets: ["서울대:공과대학 기계공학부", "부산대:기계공학부"] }));
+    const rule = (fix, ...groups) => ({ n: groups.map((g) => g[0]), set: Object.fromEntries([...fix.map((x) => [x, "fix"]), ...groups.flatMap((g, i) => g.slice(1).map((x) => [x, i]))]) });
+    restore(E.encodeState({ school: s[3], dept: "기계공학과", targets: ["서울대:공과대학 기계공학부", "부산대:기계공학부"], example: true, rules: {
+      "2-1": rule(["문학", "영어Ⅰ", "대수"], [3, "물리학", "화학", "생명과학", "지구과학"], [1, "세계시민과 지리", "윤리와 사상", "법과 사회", "정치"]),
+      "2-2": rule(["독서와 작문", "영어Ⅱ"], [2, "미적분Ⅰ", "기하", "심화 영어"], [2, "역학과 에너지", "물질과 에너지", "행성우주과학", "생물의 유전"], [1, "사회와 문화", "세계사", "현대사회와 윤리"]),
+      3: rule([], [2, "미적분Ⅱ", "확률과 통계", "인공지능 수학"], [2, "전자기와 양자", "화학 반응의 세계", "세포와 물질대사", "지구시스템과학"]),
+    } }));
     sync();
   } else if ("copy" in d) {
     try { await navigator.clipboard.writeText(location.href); b.textContent = "복사했어요"; } catch { b.textContent = "주소창의 주소를 복사해 주세요"; }
@@ -427,11 +554,15 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("keydown", (e) => {
   if ((e.key === "Enter" || e.key === " ") && e.target.closest?.("g[data-info]")) { e.preventDefault(); info(e.target.closest("g").dataset.info); }
 });
-document.addEventListener("change", (e) => {
-  const name = e.target.dataset?.set;
-  if (name) draft.rule.set[name] = e.target.value === "fix" ? "fix" : +e.target.value;
+document.addEventListener("input", (e) => {
+  const g = e.target.dataset?.num;
+  if (g !== undefined) draft.rule.n[g] = e.target.value === "" ? null : Math.min(12, Math.trunc(+e.target.value));
 });
-document.addEventListener("change", (e) => { if (e.target.id === "add3" && e.target.value) toggle(e.target.value, "3"); });
+document.addEventListener("change", (e) => {
+  if (e.target.id !== "addrule" || !e.target.value) return;
+  draft.base.push(e.target.value);
+  drawRule("add");
+});
 document.addEventListener("click", (e) => {
   const box = e.target.closest?.("summary")?.parentElement, t = box?.dataset.more;
   if (t) opened[box.open ? "delete" : "add"](t);

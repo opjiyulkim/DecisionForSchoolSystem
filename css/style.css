@@ -149,7 +149,7 @@ svg .off text { fill: #6b6f76; font-weight: 500; }
 dialog { border: 2px solid var(--ink); border-radius: 6px; padding: 24px; width: min(480px, calc(100vw - 32px)); color: inherit; }
 #d-title:focus { outline: none; } dialog h3 { margin: 0 0 4px; font-size: 1.35rem; font-weight: 800; letter-spacing: -.02em; } dialog dl { display: grid; grid-template-columns: 6.2em 1fr; gap: 9px 10px; margin: 16px 0 20px; } dialog dt { color: var(--soft); } dialog dd { margin: 0; }
 dialog::backdrop { background: rgb(22 24 29 / .5); }
-.lead { margin: 4px 0 14px; color: var(--soft); } .lead .link { white-space: nowrap; }
+.about { margin: 8px 0 0; line-height: 1.65; } .lead { margin: 4px 0 14px; color: var(--soft); } .lead .link { white-space: nowrap; }
 .linkbox { width: 100%; height: 46px; margin-bottom: 14px; padding: 0 12px; border: 1.5px solid var(--edge); border-radius: 4px; background: var(--bg); }
 /* 챗봇에게 물어볼 내용 */
 dialog.talk { width: min(640px, calc(100vw - 32px)); }
@@ -171,7 +171,7 @@ dialog.wide[open] { display: flex; flex-direction: column; overflow: hidden; }
 .lede { margin: 0 0 10px; color: var(--soft); font-size: .92rem; } .kind + .lede, details + .lede, .adder + .lede { margin: 14px 0 0; } .jump + .kind { border-top: 0; }
 .jump { position: sticky; top: -18px; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 -20px 4px -24px; padding: 8px 20px 8px 24px; background: var(--bg); border-bottom: 1px solid var(--line); scrollbar-width: none; }
 .jump button { flex: none; min-height: 34px; padding: 4px 11px; border: 1px solid var(--edge); border-radius: 99px; background: var(--paper); font-size: .9rem; font-weight: 600; }
-.chip.may:not(.sel) { border-style: dashed; border-color: var(--edge); background: none; } .chip.no { border: 1px dashed var(--line); background: none; cursor: not-allowed; gap: 7px; } .chip.no small { color: var(--bad); font-size: .8rem; }
+.chip.may:not(.sel) { border-style: dashed; border-color: var(--edge); background: none; } .chip.no { border: 1px dashed var(--line); background: none; cursor: not-allowed; gap: 7px; } .chip small { color: var(--soft); font-size: .8rem; font-weight: 500; } .chip.sel small { color: inherit; } .chip.no small { color: var(--bad); font-weight: 600; }
 .guess b { color: var(--ink); font-weight: 800; } .guess summary { color: var(--soft); padding: 4px 0 8px; } .guess p { margin: 0 0 10px; color: var(--soft); font-size: .92rem; } .guess .chip:not(.sel) { border-style: dashed; border-color: var(--edge); background: none; }
 .did { color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .zones { overflow: auto; padding: 18px 24px 24px; display: grid; gap: 14px; align-content: start; }

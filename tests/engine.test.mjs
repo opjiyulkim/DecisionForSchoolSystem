@@ -533,6 +533,44 @@ test("맞지 않는 그룹과 지금 자료에 없는 과목은 걸러 내고 �
   assert.deepEqual([mixed.plan["3-1"], mixed.plan["3-2"], mixed.third], [["미적분Ⅱ"], ["문학"], undefined]);
 });
 
+test("다른 학기에 여는 과목을 안다: 2학년 시간표와 선택 그룹", () => {
+  const offer = offerOf("화명고"), at = (name, t, rules = {}) => E.elsewhere(offer, rules, name, t);
+  assert.deepEqual([at("물리학", "3-1"), at("전자기와 양자", "3-1"), at("물리학", offer.terms("물리학")[0])], [offer.terms("물리학"), [], []]);
+  assert.deepEqual(at("전자기와 양자", "3-2", { "3-1": one("전자기와 양자", "생물의 유전") }), ["3-1"]);
+  // 2학년 과목을 3학년에 또 여는 학교는 드물다. 새 지역을 넣어 이 비율이 커지면 3학년 창에서 접어 두는 까닭이 없어진다
+  let two = 0, again = 0;
+  for (const years of Object.values(plans)) {
+    const { t } = Object.values(years).at(-1), of = (...terms) => new Set(terms.flatMap((x) => (t[x] ? [...t[x][0], ...t[x].slice(1).flatMap((g) => g.slice(1))] : [])));
+    if (!["2-1", "2-2", "3-1", "3-2"].every((x) => t[x])) continue;
+    const third = of("3-1", "3-2");
+    for (const i of of("2-1", "2-2")) { two++; again += third.has(i); }
+  }
+  assert.ok(two > 10000 && again / two < 0.05, `${again}/${two}`);
+});
+
+test("안내서에 있는 과목은 모두 소개가 있고, 챗봇에게 물을 글에 들어간다", () => {
+  for (const s of ref.subjects) assert.equal(!!s.about, !s.adv && s.type !== "공통", s.name);
+  assert.ok(ref.subjects.every((s) => !s.about || (/다\.?$/.test(s.about) && !/ {2}|^ | $/.test(s.about))));
+  const offer = offerOf("화명고"), text = E.askSubject(m, { offer, dept: dept("기계공학과"), name: "화학" });
+  for (const x of ["「화학」에서 무엇을 배우고", "기계공학과에 가려는 학생", "학교: 화명고등학교", "과목: 화학 (과학, 일반 선택)", "안내서의 소개: 화학은"]) assert.ok(text.includes(x), x);
+  const extra = E.askSubject(m, { offer, dept: null, name: "인공지능 모델링" });
+  assert.ok(extra.includes("안내서에 없고") && !extra.includes("안내서의 소개") && extra.includes("아직 못 정했어요") && !/undefined|null|false/.test(extra + text));
+});
+
+test("이름을 칠 때 우리 학교나 같은 유형 학교가 여는 과목만 추천한다", () => {
+  const list = (q) => E.suggestable(m, offerOf(q), plans), extra = (q) => list(q).filter((n) => m.byName.get(n).extra);
+  // 편제표에 적은 학교에서는 추천하고, 다른 일반고에서는 추천하지 않는다. 이름을 그대로 치면 어디서나 찾는다
+  assert.ok(list("세교고").includes("인공지능 모델링") && !list("거창대성고").includes("인공지능 모델링"));
+  assert.deepEqual(E.findSubjects(m, "인공지능 모델링").found, ["인공지능 모델링"]);
+  assert.ok(extra("거창대성고").length < 15 && extra("거창대성고").includes("프로그래밍"));
+  assert.ok(extra("경기외국어고").includes("국제 경제") && !extra("거창대성고").includes("국제 경제")); // 외고·국제고 계열 과목
+  assert.ok(ref.subjects.every((s) => s.type === "공통" || list("거창대성고").includes(s.name)));
+  // 어느 학교가 여는지
+  assert.deepEqual([E.openedBy(m, "인공지능 모델링"), E.plannedBy(m, plans, "인공지능 모델링").n, E.plannedBy(m, plans, "인공지능 모델링").grades], [[], 2, ["3"]]);
+  assert.equal(E.openedBy(m, "고급 물리학")[0][0], "과학고·영재학교");
+  assert.deepEqual(["과학고", "외국어고", "마이스터고"].map((x) => E.schoolType({ name: `가상${x}등학교`, kind: "특목고" })), ["과학고·영재학교", "외고·국제고", "마이스터고 등"]);
+});
+
 test("예시로 쓰는 학교는 네 학기 편제표가 모두 있고, 추천대로 담으면 고른 대학의 권장과목이 채워진다", () => {
   const { school, dept: name, targets } = E.EXAMPLE, years = plans[school], rules = E.usePlan(m, years, Object.keys(years).at(-1), {});
   const s = m.schools.find((x) => x[3] === school), offer = E.schoolOffer(m, s), chosen = targets.map((id) => E.allTargets(ref).find((t) => t.id === id));

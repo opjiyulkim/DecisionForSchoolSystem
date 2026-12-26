@@ -82,6 +82,53 @@ export function byWordStart(list, q, nameOf) {
   return [...list].sort((a, b) => late(a) - late(b));
 }
 
+// ---------- 어느 학교에서 여는 과목인지 ----------
+/** 학교 유형. 특목고는 이름으로 나눕니다 */
+export function schoolType({ name, kind }) {
+  if (kind !== "특목고") return kind;
+  return /과학고|영재학교/.test(name) ? "과학고·영재학교" : /외국어고|국제고/.test(name) ? "외고·국제고" : /예술|체육|국악/.test(name) ? "예고·체고" : "마이스터고 등";
+}
+const bare = (n) => n.normalize("NFKC").replace(/[\s·.\-_()[\]*]/g, "").toUpperCase(); // 학교마다 다른 띄어쓰기와 기호를 맞춥니다
+const once = (make) => { const kept = new WeakMap(); return (of, ...rest) => kept.get(of) || kept.set(of, make(of, ...rest)).get(of); }; // 자료마다 한 번만 셉니다
+
+/** 전국 2학년 시간표에서 여는 학교를 유형별로 센 것. 안내서에 없는 과목과 고급 과목만 셉니다 */
+const census = once((model) => {
+  const total = {}, at = new Map(model.all.filter((s) => s.extra || s.adv).map((s) => [bare(s.name), {}]));
+  const keys = new Map(), key = (n) => keys.get(n) ?? keys.set(n, bare(n)).get(n), adv = new Map(model.ref.subjects.flatMap((s, i) => (s.adv ? [[i, bare(s.name)]] : [])));
+  for (const [name, , kind, , one, two, etc1, etc2] of model.schools) {
+    const type = schoolType({ name, kind }), seen = new Set([...[...one, ...two].filter((i) => adv.has(i)).map((i) => adv.get(i)), ...[...etc1, ...etc2].map(key).filter((n) => at.has(n))]);
+    total[type] = (total[type] || 0) + 1;
+    for (const n of seen) at.get(n)[type] = (at.get(n)[type] || 0) + 1;
+  }
+  return { total, at };
+});
+export const openedBy = (model, name) => Object.entries(census(model).at.get(bare(name)) || {}).sort((a, b) => b[1] - a[1]);
+
+/** 경기·전북 편성표에서 과목마다 여는 학교 수와 학년 */
+const planCensus = once((plans, model) => {
+  const at = new Map();
+  for (const years of Object.values(plans)) {
+    const grades = new Map(); // 두 해의 표가 있어도 한 학교로 셉니다
+    for (const { t } of Object.values(years)) for (const [term, [fix, ...groups]] of Object.entries(t)) for (const i of [...fix, ...groups.flatMap((g) => g.slice(1))]) (grades.get(i) || grades.set(i, new Set()).get(i)).add(term[0]);
+    for (const [i, own] of grades) {
+      const row = at.get(model.all[i].name) || at.set(model.all[i].name, { n: 0, grades: new Set() }).get(model.all[i].name);
+      row.n++;
+      for (const y of own) row.grades.add(y);
+    }
+  }
+  return at;
+});
+export const plannedBy = (model, plans, name) => { const row = planCensus(plans, model).get(name); return { n: row?.n || 0, of: Object.keys(plans).length, grades: [...(row?.grades || [])].sort() }; };
+
+/** 이름을 칠 때 추천할 과목: 안내서 과목과 고급 과목, 그리고 우리 학교나 같은 유형 학교 열 곳 중 한 곳 이상이 여는 과목.
+ *  편성표에는 다른 학교에만 있는 전문 교과와 학교가 만든 과목이 많아서, 모두 추천하면 우리 학교에 없는 과목이 가득해집니다 */
+export function suggestable(model, offer, plans = {}, common = false) {
+  const type = schoolType(offer), all = census(model).total[type], own = new Set(offer.etc.map(bare));
+  for (const { t } of Object.values(plans[offer.code] || {})) for (const [fix, ...groups] of Object.values(t)) for (const i of [...fix, ...groups.flatMap((g) => g.slice(1))]) own.add(bare(model.all[i].name));
+  const usual = (n) => { const p = plannedBy(model, plans, n); return (openedBy(model, n).find(([x]) => x === type)?.[1] || 0) >= all / 10 || (["일반고", "자율고"].includes(type) && p.n > 0 && p.n >= p.of / 10); };
+  return model.all.filter((s) => (s.type !== "공통" || common) && (!s.extra || own.has(bare(s.name)) || usual(s.name))).map((s) => s.name);
+}
+
 /** 편제표를 붙여넣은 글에서 과목 이름을 찾습니다. 긴 이름부터 찾아 "고급 물리학"을 "물리학"으로 잘못 읽지 않습니다.
  *  안내서에 없는 과목(국제 정치 등)은 짧은 이름도 많아서 앞뒤가 끊긴 말일 때만 찾습니다. */
 export function findSubjects(model, text, common = false) {
@@ -193,6 +240,11 @@ export const planned = (plan) => new Set(["1", ...TERMS].flatMap((t) => plan[t] 
 /** 그 과목을 들을 수 있는 학기. 선택 그룹을 넣은 학기는 그룹을 보고, 넣지 않은 2학년 학기는 시간표를 봅니다. */
 export const termsOf = (offer, rules, name) =>
   TERMS.filter((t) => (rules?.[t] ? groupOf(rules[t], name) !== null : offer.open(name).includes(t)));
+
+/** 그 과목을 여는 다른 학기. 2학년 시간표와 선택 그룹을 함께 봅니다. 같은 과목을 두 학기에 여는 학교는 드뭅니다
+ *  (네 학기가 다 있는 편성표에서 2학년 과목을 3학년에 또 여는 비율 1.5%, 3학년 1학기 과목을 2학기에 또 여는 비율 11%) */
+export const elsewhere = (offer, rules, name, t) =>
+  TERMS.filter((x) => x !== t && (groupOf(rules?.[x], name) !== null || offer.terms(name).includes(x)));
 
 /** 그 학기보다 앞에서 배우는 과목: 1학년에 배웠다고 표시한 것, 모두 듣는 과목, 담은 과목 */
 export function takenBefore(plan, rules, t) {
@@ -682,6 +734,17 @@ export function askText(model, { offer, dept, targets = [], plan, rules = {}, te
   if (lack.length) asks.push("못 채운 대학 권장과목은 언제 무엇으로 채우면 좋을지 알려 주세요.");
   return ["고등학교 과목 선택을 상담해 주세요.", ...(example ? ["(둘러보기용 예시라서 선택 그룹과 숫자는 이 학교의 실제 편제와 달라요.)"] : []),
     "", "[궁금한 점]", ...asks.map((x) => `- ${x}`), "", ...about].join("\n");
+}
+
+/** 챗봇에게 과목 하나를 물어볼 글 */
+export function askSubject(model, { offer, dept, name }) {
+  const s = model.byName.get(name), at = offer.terms(name);
+  const asks = [`「${name}」에서 무엇을 배우고 어떤 활동을 하는지 쉽게 알려 주세요.`, "어떤 학생에게 잘 맞고, 어떤 점이 어려울 수 있는지 알려 주세요.",
+    dept && `${dept.name}에 가려는 학생에게 도움이 되는지 이유와 함께 알려 주세요.`, "이 과목 전에 배우면 좋은 과목과 이어서 배울 과목을 알려 주세요."].filter(Boolean);
+  const about = [`학교: ${offer.name} (${offer.region}, ${offer.kind})`, `희망 학과: ${dept ? dept.name : "아직 못 정했어요"}`,
+    `과목: ${name} (${s.extra ? "선택 과목 안내서에 없고 학교 편제표에 적힌 이름이에요" : `${s.group}, ${s.type === "공통" ? "공통 과목" : `${s.type} 선택`}`})`,
+    at.length && `우리 학교: ${at.map((t) => TERM_LABEL[t]).join(", ")} 시간표에 있어요`, s.about && `안내서의 소개: ${s.about}`].filter(Boolean);
+  return ["고등학교 선택 과목이 궁금해요.", "", "[궁금한 점]", ...asks.map((x) => `- ${x}`), "", ...about].join("\n");
 }
 
 // ---------- 주소 저장 ----------

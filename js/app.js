@@ -259,6 +259,8 @@ function showOrder(list, before) {
 const advanced = (skip) => model.ref.subjects.filter((s) => s.adv && !skip(s.name)).map((s) => s.name);
 const GRADE3 = "3학년 시간표는 아직 없어서, 실제로 열리는지는 학교 편제표로 확인해야 해요.";
 const say = (terms) => terms.map((t) => E.TERM_LABEL[t]).join(", ");
+/** ["2-1", "2-2"] → "2학년", ["2-1", "3-2"] → "2학년 1학기, 3학년 2학기" */
+const termsText = (terms) => [...new Set(terms.map((t) => t[0]))].map((y) => { const own = terms.filter((t) => t[0] === y); return own.length > 1 ? `${y}학년` : E.TERM_LABEL[own[0]]; }).join(", ");
 const grouped = (n) => E.TERMS.some((t) => E.groupOf(st.rules[t], n) !== null);
 const links = (names) => names.map((n) => `<button type="button" class="link" data-info="${esc(n)}">${esc(n)}</button>`).join(", ");
 const planName = () => (now ? `${now.years.join("·")}년 입학생 편제표` : "");
@@ -344,7 +346,7 @@ function board(recs) {
     const gap = !given && offer.missing.includes(t === "2-1" ? 1 : t === "2-2" ? 2 : 0) ? `<p class="blank">나이스에 이 학기 시간표가 없어요. 학교 편제표를 보고 과목을 추가해 주세요.</p>` : "";
     if (!rule) {
       const recd = good.filter((r) => (g3 ? !r.terms.length && !grouped(r.name) : r.terms.includes(t)) && !mine.has(r.name)).map((r) => r.name);
-      const hard = g3 ? advanced((n) => mine.has(n) || grouped(n) || recd.includes(n)) : [], stuck = g3 ? [...recd, ...hard].filter((n) => wall(n, t)) : [], ok = (n) => !stuck.includes(n);
+      const hard = g3 ? advanced((n) => mine.has(n) || grouped(n) || offer.has(n) || recd.includes(n)) : [], stuck = g3 ? [...recd, ...hard].filter((n) => wall(n, t)) : [], ok = (n) => !stuck.includes(n);
       const rest = listed.filter((n) => !picked.includes(n) && !recd.includes(n) && !past.has(n)).sort(byGroup), ready = !now && !st.example && plans[st.school];
       const tip = t[0] === "1" ? "1학년에 고르는 과목이 있으면 편제표를 보고 넣어 주세요. 공통 과목은 넣지 않아도 돼요."
         : ready ? "위에서 입학 연도를 고르면 한꺼번에 채워져요. 직접 만들어도 돼요."
@@ -376,10 +378,13 @@ function board(recs) {
     const absent = full3 && t === third.at(-1) ? good.filter((r) => !r.terms.length && !grouped(r.name) && !mine.has(r.name)).map((r) => r.name) : [], known = third.every((x) => now?.same.includes(x));
     // 편제표에는 있는데 지금 2학년 시간표에 없으면 열리지 않을 수도 있습니다
     const unseen = t[0] === "2" && !offer.missing.length ? Object.keys(rule.set).filter((n) => !offer.has(n) && !model.byName.get(n).extra).sort(byGroup) : [];
+    // 직접 만든 3학년 그룹에 2학년 과목이 섞여 있으면, 편제표를 잘못 옮긴 것일 때가 많습니다
+    const twice = g3 && !given ? Object.keys(rule.set).filter((n) => offer.has(n) && !past.has(n)).sort(byGroup) : [];
     const state3 = g3 ? `<p class="must">${given ? "학교 계획이에요. 실제로 열리는 과목은 바뀔 수 있어요." : GRADE3}</p>` : "";
     const total = rule.n.reduce((a, b) => a + b, 0), done = use.reduce((a, [b]) => a + b, 0);
     return `<div class="term${total && done === total ? " full" : ""}"><header><h3>${name}</h3><span>${total}과목 중 ${done}과목 담음</span><button type="button" class="link" data-rule="${t}" data-f="rule|${t}" aria-label="${name} 선택 그룹 고치기">그룹 고치기</button></header>${gap}${state3}${must}${groups}
       ${lost.length ? `<section class="grp"><h4><span>그룹에 없는데 담은 과목</span></h4><ul class="subs">${lost.map((n) => row(n, t, why.get(n))).join("")}</ul></section>` : ""}
+      ${twice.length ? `<p class="must">2학년 시간표에 있는 과목이 들어 있어요: ${links(twice.slice(0, 5))}${twice.length > 5 ? ` 외 ${twice.length - 5}과목` : ""}. 3학년 편제표에도 있는지 확인하고, 없으면 "그룹 고치기"에서 빼 주세요.</p>` : ""}
       ${unseen.length ? `<p class="must">${model.year}학년도 2학년 시간표에 보이지 않은 과목: ${links(unseen.slice(0, 5))}${unseen.length > 5 ? ` 외 ${unseen.length - 5}과목` : ""}</p>` : ""}
       ${absent.length ? `<details data-more="z${t}"${opened.has("z" + t) ? " open" : ""}><summary>${known ? "편제표에" : "그룹에"} 없는 관련 과목 ${absent.length}개</summary><p class="must">${known ? "온라인학교나 공동교육과정으로 들을 수 있는지 학교에 물어보세요." : "학교에 열리면 \"그룹 고치기\"에서 넣어 주세요."} ${links(absent)}</p></details>` : ""}
       ${out.length ? `<details data-more="x${t}"${opened.has("x" + t) ? " open" : ""}><summary>${given ? "시간표에는 있지만 편제표에 없는 과목" : "그룹에 넣지 않은 과목"} ${out.length}개</summary><p class="must">추천에서 빠져요. ${links(out)}</p></details>` : ""}</div>`;
@@ -502,9 +507,14 @@ function info(name) {
   ].filter(Boolean);
   const nowhere = E.likelyTaken(model, offer, name) ? "2학년 시간표에 없어요. 1학년에 배우는 학교일 수 있으니 확인해 주세요."
     : ["3-1", "3-2"].every((x) => st.rules[x]) ? "2학년 시간표와 3학년 그룹에서 찾지 못했어요. 열리는지 학교에 확인해 주세요." : "2학년 시간표에서 찾지 못했어요. 3학년에 열리는지 학교에 확인해 주세요.";
+  // 안내서에 없거나 일부 학교만 여는 과목은 어떤 학교가 여는지 함께 적습니다
+  const seen = s.extra || s.adv ? E.openedBy(model, name) : [], plan = s.extra || s.adv ? E.plannedBy(model, plans, name) : { n: 0 };
+  const who = [seen.length && `전국 2학년 시간표에서 ${seen.reduce((a, [, n]) => a + n, 0)}곳: ${seen.map(([type, n]) => `${type} ${n}`).join(", ")}`,
+    plan.n && `경기·전북 편제표에서 ${plan.of}곳 중 ${plan.n}곳 (${plan.grades.map((y) => `${y}학년`).join("·")})`].filter(Boolean);
   const rows = [
     ["구분", s.extra ? "선택 과목 안내서에 없는 과목" : `${s.group} · ${typeTag(s)}`],
     ["우리 학교", here.join("<br>") || nowhere],
+    (s.extra || s.adv) && ["여는 학교", who.map(esc).join("<br>") || "전국 2학년 시간표와 경기·전북 편제표에서 찾지 못했어요."],
     !s.extra && ["성적", s.adv ? "고급 과목이라 학교에 확인해 주세요" : s.group === "교양" ? "이수 여부만 적어요 (석차등급 없음)" : noRank ? "성취도로 평가해요 (석차등급 없음)" : "성취도와 석차등급(5등급)을 함께 적어요"],
     model.before(name).length && ["먼저", link(model.before(name))],
     model.after(name).length && ["다음", link(model.after(name))],
@@ -518,14 +528,15 @@ function info(name) {
   if (need) rows.push(["순서", `앞 과목 ${esc(E.josa(need, "을/를"))} 앞 학기에 고르지 않았어요.${spots.length ? "" : " 그래서 담을 수 없어요."}`]);
   const d = $("#detail");
   d.className = "";
-  d.innerHTML = `<h3 id="d-title">${esc(name)}</h3><dl>${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl>
+  d.innerHTML = `<h3 id="d-title">${esc(name)}</h3>${s.about ? `<p class="about">${esc(s.about)}</p>` : ""}<dl>${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl>
     <div class="acts">${learned ? `<button type="button" class="btn" data-learned="${esc(name)}">1학년에 배우는 과목에서 빼기</button>` : fixed.length ? `<button type="button" class="btn" data-unfix="${esc(name)}">모두 듣는 과목에서 빼기</button>` : place ? `<button type="button" class="btn" data-toggle="${esc(name)}" data-term="${place}">계획에서 빼기</button>`
-      : spots.map((x) => `<button type="button" class="btn main" data-toggle="${esc(name)}" data-term="${x}">${E.TERM_LABEL[x]}에 담기</button>`).join("")}<button type="button" class="btn" data-close>닫기</button></div>`;
+      : spots.map((x) => `<button type="button" class="btn main" data-toggle="${esc(name)}" data-term="${x}">${E.TERM_LABEL[x]}에 담기</button>`).join("")}<button type="button" class="btn" data-asksubject="${esc(name)}">챗봇에게 묻기</button><button type="button" class="btn quiet" data-close>닫기</button></div>`;
   if (!d.open) d.showModal();
+  d.scrollTop = 0; // 다른 과목의 설명으로 넘어가면 처음부터 보입니다
 }
 
 // ---------- 선택 그룹 만들기 ----------
-// draft = { t, rule, base: 시간표에 있거나 직접 넣은 과목, lists: 시간표가 없는 학기에 보여 줄 과목, gone: 앞 학기에 골라서 뺀 과목, sel: 눌러서 고른 과목, tried: 저장을 눌러 봤는지 }
+// draft = { t, rule, base: 시간표에 있거나 직접 넣은 과목, lists: 시간표가 없는 학기에 보여 줄 과목, past: 앞 학기에 고른 과목, gone: 그 가운데 목록에서 뺀 과목, sel: 눌러서 고른 과목, tried: 저장을 눌러 봤는지 }
 const MUST = "모두 듣는 학교가 많은 과목";
 const subjectOrder = (a, b) => model.rank(a) - model.rank(b);
 
@@ -539,19 +550,24 @@ function openRule(t) {
   const hint = new Set(t[0] === "1" ? [...model.ref.subjects.filter((x) => E.likelyTaken(model, offer, x.name)).map((x) => x.name), ...unseen.filter((r) => r.subject.type === "일반" && !["국어", "수학", "영어", "사회", "과학"].includes(r.subject.group)).map((r) => r.name)].filter((n) => !E.TERMS.some((x) => x !== t && E.groupOf(st.rules[x], n) !== null)) : []);
   // 이름을 칠 때 뜨는 목록. 과목을 누를 때마다 다시 만들지 않게 창 밖에 둡니다
   if (!$("#allsubjects")) document.body.append(Object.assign(document.createElement("datalist"), { id: "allsubjects" }));
-  $("#allsubjects").innerHTML = model.all.filter((x) => x.type !== "공통" || t[0] === "1").map((x) => `<option value="${esc(x.name)}">`).join("");
-  draft = { t, rule: { n: [...now.n], set: { ...now.set } }, base: [...new Set([...base.filter((n) => !past.has(n)), ...st.plan[t]])], hint, lists: blind ? listsFor(t, past) : null, gone: base.filter((n) => past.has(n) && !now.set[n]), sel: new Set(), tried: false, last: null, said: "" };
+  $("#allsubjects").innerHTML = "";
+  draft = { t, rule: { n: [...now.n], set: { ...now.set } }, base: [...new Set([...base.filter((n) => !past.has(n)), ...st.plan[t]])], hint, lists: blind ? listsFor(t, past) : null, past, gone: base.filter((n) => past.has(n) && !now.set[n]), sel: new Set(), tried: false, last: null, said: "" };
   drawRule();
+  // 처음 한 번은 전국 시간표를 세느라 조금 걸리므로, 창을 먼저 띄우고 채웁니다
+  setTimeout(() => { $("#allsubjects").innerHTML = E.suggestable(model, offer, plans, t[0] === "1").map((n) => `<option value="${esc(n)}">`).join(""); });
 }
 
-/** 시간표가 없는 학기에 보여 줄 과목. 앞 학기에 고른 과목은 빼고, 앞 과목을 고르지 않아 들을 수 없는 과목(stuck)은 따로 둡니다 */
+/** 시간표가 없는 학기에 보여 줄 과목. 앞 학기에 고른 과목은 빼고, 다른 학기에 여는 과목(other)과
+ *  앞 과목을 고르지 않아 들을 수 없는 과목(stuck)은 따로 접어 둡니다 */
 function listsFor(t, past) {
-  const { must, usual, rare, hard } = E.usualSubjects(model, t), fresh = (list) => list.filter((n) => !past.has(n)), stuck = new Map();
+  const { must, usual, rare, hard } = E.usualSubjects(model, t), rules = { ...st.rules, ...shelved().rules }, stuck = new Map();
+  const other = new Map(model.all.filter((s) => s.type !== "공통").map((s) => [s.name, E.elsewhere(offer, rules, s.name, t)]).filter(([n, at]) => at.length && !past.has(n)));
+  const fresh = (list) => list.filter((n) => !past.has(n) && !other.has(n));
   const free = (list) => fresh(list).filter((n) => { const need = wall(n, t); if (need) stuck.set(n, need); return !need; });
   // 우리 학교에서 열지 않는 외국어의 회화·심화 과목은 드문 과목으로 봅니다
   const known = (n) => past.has(n) || offer.has(n) || grouped(n), far = (n) => model.byName.get(n).group === "제2외국어/한문" && model.before(n).some((p) => model.byName.has(p) && !known(p));
   const first = free(must), often = free(usual), top = free(hard);
-  return { must: first, usual: often.filter((n) => !far(n)), hard: top, rare: [...often.filter(far), ...fresh(rare).filter((n) => !wall(n, t))], stuck, gone: [...must, ...usual].filter((n) => past.has(n)) };
+  return { must: first, usual: often.filter((n) => !far(n)), hard: top, rare: [...often.filter(far), ...fresh(rare).filter((n) => !wall(n, t))], other, stuck, gone: [...must, ...usual].filter((n) => past.has(n)) };
 }
 
 function drawRule(focus) {
@@ -560,15 +576,18 @@ function drawRule(focus) {
   rule.n = rule.n.map((n, g) => (n > E.members(rule, g).length ? null : n)); // 과목이 줄어 고를 수 없게 된 수는 지웁니다
   const bad = draft.tried ? E.checkRule(rule) : [];
   const kindOf = (n) => model.byName.get(n).group;
-  const lists = draft.lists, shown = (list) => list.filter((n) => !names.includes(n)), may = new Set(lists ? [...lists.must, ...lists.usual, ...lists.hard, ...lists.rare].filter((n) => !names.includes(n)) : []); // 우리 학교 과목인지 아직 모르는 것은 점선으로
-  const chip = (n) => `<button type="button" class="chip${sel.has(n) ? " sel" : ""}${may.has(n) ? " may" : ""}" style="--c:${color(kindOf(n))}" data-chip="${esc(n)}" data-f="c|${esc(n)}" aria-pressed="${sel.has(n)}">${esc(n)}</button>`;
+  const lists = draft.lists, shown = (list) => list.filter((n) => !names.includes(n)), may = new Set(lists ? [...lists.must, ...lists.usual, ...lists.hard, ...lists.rare, ...lists.other.keys()].filter((n) => !names.includes(n)) : []); // 우리 학교 과목인지 아직 모르는 것은 점선으로
+  const when = (n) => { const at = lists?.other.get(n); return at ? `<small>${termsText(at)}</small>` : ""; }; // 다른 학기에 여는 과목이면 그 학기를 함께 적습니다
+  const chip = (n) => `<button type="button" class="chip${sel.has(n) ? " sel" : ""}${may.has(n) ? " may" : ""}" style="--c:${color(kindOf(n))}" data-chip="${esc(n)}" data-f="c|${esc(n)}" aria-pressed="${sel.has(n)}">${esc(n)}${when(n)}</button>`;
+  const shut = ([n, need]) => `<span class="chip no" style="--c:${color(kindOf(n))}"><span>${esc(n)}</span><small>${esc(need)} 먼저</small></span>`; // 앞 과목을 고르지 않아 넣을 수 없음
   const guess = [...draft.hint].filter((n) => !names.includes(n)).sort(subjectOrder);
   const maybe = guess.length ? `<div class="kind guess"><div class="kindhead"><b>${t[0] === "1" ? "1학년에 배울 만한 과목" : dept ? `${esc(dept.name)} 관련 과목` : "관련 과목"}</b></div><p>우리 학교 과목이 아닐 수 있어요. 편제표에 있는 것만 그룹에 넣으세요.</p><div class="chips">${guess.map(chip).join("")}</div></div>` : "";
-  const hard = lists ? shown(lists.hard) : t[0] === "1" ? [] : advanced((n) => names.includes(n) || draft.hint.has(n));
+  const hard = lists ? shown(lists.hard) : t[0] === "1" ? [] : advanced((n) => names.includes(n) || draft.hint.has(n) || E.elsewhere(offer, st.rules, n, t).length);
   const extra = hard.length ? `<details class="kind guess" data-more="adv"${opened.has("adv") ? " open" : ""}><summary><b>고급 과목 더보기</b> ${hard.length}개</summary><p>일부 학교에서만 열려요. 우리 학교 편제표에 있는 것만 넣으세요.</p><div class="chips">${hard.map(chip).join("")}</div></details>` : "";
   const first = lists ? shown(lists.must) : [], parts = [...(first.length ? [[MUST, first]] : []), ...E.GROUPS.map((k) => [k, [...free, ...(lists ? shown(lists.usual) : [])].filter((n) => kindOf(n) === k)])].filter(([, list]) => list.length);
   const fold = (key, title, text, inside) => `<details class="kind guess" data-more="${key}"${opened.has(key) ? " open" : ""}><summary><b>${title}</b> ${inside.length}개</summary><p>${text}</p><div class="chips">${inside.join("")}</div></details>`;
-  const others = !lists ? "" : `${shown(lists.rare).length ? fold("rare", `${t[0]}학년에 드문 과목 더보기`, "여는 학교가 거의 없어요. 우리 학교 편제표에 있는 것만 넣으세요.", shown(lists.rare).map(chip)) : ""}${lists.stuck.size ? fold("wall", WALL, "앞 학기에서 앞 과목을 고르면 넣을 수 있어요.", [...lists.stuck].filter(([n]) => !names.includes(n)).map(([n, need]) => `<span class="chip no" style="--c:${color(kindOf(n))}"><span>${esc(n)}</span><small>${esc(need)} 먼저</small></span>`)) : ""}`;
+  const again = lists ? shown([...lists.other.keys()]).sort(subjectOrder) : [];
+  const others = !lists ? "" : `${again.length ? fold("other", "다른 학기에 여는 과목 더보기", "같은 과목을 두 학기에 여는 학교는 드물어요. 이 학기 편제표에도 있는 것만 넣으세요.", again.map((n) => { const need = t[0] === "3" && wall(n, t); return need ? shut([n, need]) : chip(n); })) : ""}${shown(lists.rare).length ? fold("rare", `${t[0]}학년에 드문 과목 더보기`, "여는 학교가 거의 없어요. 우리 학교 편제표에 있는 것만 넣으세요.", shown(lists.rare).map(chip)) : ""}${lists.stuck.size ? fold("wall", WALL, "앞 학기에서 앞 과목을 고르면 넣을 수 있어요.", [...lists.stuck].filter(([n]) => !names.includes(n)).map(shut)) : ""}`;
   const gone = (lists ? lists.gone : draft.gone).filter((n) => !names.includes(n)), taken = !gone.length ? "" : gone.length < 5 ? `<p class="lede">앞 학기에 고른 과목은 뺐어요: ${gone.map(esc).join(", ")}</p>` : `<details class="kind guess" data-more="gone"${opened.has("gone") ? " open" : ""}><summary><b>앞 학기에 골라서 뺀 과목</b> ${gone.length}개</summary><p>${gone.map(esc).join(", ")}</p></details>`;
   const jump = lists && parts.length > 4 ? `<nav class="jump" aria-label="교과로 이동">${parts.map(([k]) => `<button type="button" data-jump="${k}">${{ [MUST]: "모두 듣는", "기술·가정/정보": "기술·정보", "제2외국어/한문": "외국어·한문" }[k] || k}</button>`).join("")}<button type="button" data-jump="add">직접 입력</button></nav>` : "";
   const tray = parts.map(([k, list]) => {
@@ -609,13 +628,18 @@ function remember(text) {
 }
 
 /** 이름을 치거나 편제표를 붙여넣어 과목 추가 */
-function addSubjects() {
-  const { found, missed } = E.findSubjects(model, $("#addtext").value, draft.t[0] === "1"), { rule } = draft;
-  const fresh = found.filter((n) => !draft.base.includes(n) && E.groupOf(rule, n) === null);
+function addSubjects(pasted = false) {
+  const { found, missed } = E.findSubjects(model, $("#addtext").value, draft.t[0] === "1"), { rule, lists, past } = draft;
+  const read = found.filter((n) => !draft.base.includes(n) && E.groupOf(rule, n) === null);
+  // 3년 편제표를 통째로 붙여넣으면 다른 학기 과목까지 읽히므로 빼고 알려 줍니다. 직접 친 이름은 뜻이 분명하므로 그대로 넣습니다
+  const apart = lists && pasted ? read.filter((n) => past.has(n) || lists.other.has(n)) : [], fresh = read.filter((n) => !apart.includes(n));
   draft.base.push(...fresh);
   if (fresh.length === 1) draft.sel.add(fresh[0]); // 하나만 넣었으면 바로 옮길 수 있게 골라 둡니다
   const lost = missed.length && missed.length <= 5 ? ` 못 찾은 이름: ${missed.join(", ")}` : "";
-  draft.said = fresh.length ? `${fresh.length}과목을 넣었어요.${lost}` : found.length ? "이미 있는 과목이에요." : "찾은 과목이 없어요. 과목 이름을 다시 확인해 주세요.";
+  draft.said = fresh.length ? `${fresh.length}과목을 넣었어요.${lost}` : apart.length ? "새로 넣은 과목이 없어요." : found.length ? "이미 있는 과목이에요." : "찾은 과목이 없어요. 과목 이름을 다시 확인해 주세요.";
+  if (apart.length) draft.said += ` 다른 학기 과목 ${apart.length}개는 넣지 않았어요: ${apart.slice(0, 3).join(", ")}${apart.length > 3 ? " 등" : ""}. 이 학기에도 열리면 "다른 학기에 여는 과목"에서 넣으세요.`;
+  const twice = fresh.filter((n) => lists?.other.has(n));
+  if (twice.length) draft.said += ` ${E.josa(twice.join(", "), "은/는")} ${twice.length > 1 ? "다른 학기" : termsText(lists.other.get(twice[0]))}에 여는 과목이에요. 이 학기 편제표에도 있는지 확인하세요.`;
   const closed = draft.t[0] === "3" ? fresh.filter((n) => wall(n, draft.t)) : [];
   if (closed.length) draft.said += ` ${E.josa(closed.join(", "), "은/는")} 앞 과목을 고르지 않아서, 그룹에는 넣을 수 있지만 내 계획에는 담을 수 없어요.`;
   drawRule("add");
@@ -679,14 +703,15 @@ function applyRules() {
 }
 
 // ---------- 챗봇에게 묻기 ----------
-function openAsk() {
-  const text = E.askText(model, { offer, dept, targets: chosen, plan: st.plan, rules: st.rules, terms: active(), example: st.example, from: planName(), note: now?.note }), d = $("#detail");
+/** name: 과목 하나를 물어볼 때. 없으면 지금 계획을 묻습니다 */
+function openAsk(name = "") {
+  const text = name ? E.askSubject(model, { offer, dept, name }) : E.askText(model, { offer, dept, targets: chosen, plan: st.plan, rules: st.rules, terms: active(), example: st.example, from: planName(), note: now?.note }), d = $("#detail");
   d.className = "talk";
-  d.innerHTML = `<h3 id="d-title">챗봇에게 물어볼 내용</h3><p class="lead">지금 계획을 질문으로 정리했어요. 복사해서 챗봇 대화창에 붙여넣으세요. 궁금한 점은 고쳐 써도 돼요.</p>
+  d.innerHTML = `<h3 id="d-title">챗봇에게 물어볼 내용</h3><p class="lead">${name ? `${esc(E.josa(name, "이/가"))} 어떤 과목인지 묻는 글이에요.` : "지금 계획을 질문으로 정리했어요."} 복사해서 챗봇 대화창에 붙여넣으세요. 궁금한 점은 고쳐 써도 돼요.</p>
     <textarea id="asktext" spellcheck="false" aria-label="챗봇에 붙여넣을 질문">${esc(text)}</textarea>
     <p class="must" id="askstate" role="status">붙여넣은 글은 챗봇 서버로 보내져요. 이름이나 연락처는 적지 마세요.</p>
-    <div class="acts"><a class="btn main" href="${BOT}" target="_blank" rel="noopener" data-askgo autofocus>복사하고 챗봇 열기</a><button type="button" class="btn quiet" data-close>닫기</button></div>`;
-  d.showModal();
+    <div class="acts"><a class="btn main" href="${BOT}" target="_blank" rel="noopener" data-askgo autofocus>복사하고 챗봇 열기</a>${name ? `<button type="button" class="btn" data-info="${esc(name)}">과목 설명으로</button>` : ""}<button type="button" class="btn quiet" data-close>닫기</button></div>`;
+  if (d.open) $("[data-askgo]", d).focus(); else d.showModal();
 }
 
 /** 새 창이 열리면 이 화면은 초점을 잃어 클립보드 API가 실패할 수 있습니다. 그래서 누르는 순간 바로 끝나는 방식으로 복사합니다. */
@@ -864,6 +889,7 @@ function notes() {
     <li>개설 과목: <a href="https://open.neis.go.kr" target="_blank" rel="noopener">나이스 교육정보 개방 포털</a> 고등학교 시간표</li>
     <li>학교 편제표(2026·2027년 입학생): <a href="https://more.goe.go.kr/hagjeomje/subList/30300002494" target="_blank" rel="noopener">경기도교육청 고교학점제</a>, <a href="https://www.jbecredit.kr/school/curriculum/list" target="_blank" rel="noopener">전북특별자치도교육청 고교학점제 지원센터</a></li>
     <li>대학별 권장과목: 연세대·고려대·한양대·중앙대·경희대·서울시립대·건국대·동국대·부산대는 대학 안내와 대입정보포털 어디가 자료(대학 카드에 근거 표시), 그 밖의 대학은 아래 안내서</li>
+    <li>과목 소개: 서울특별시교육청교육연구정보원 <a href="https://www.data.go.kr/data/15175622/fileData.do" target="_blank" rel="noopener">「과목선택길라잡이 선택과목 안내」</a>(공공데이터포털)</li>
     <li>학과별 관련 과목: 서울특별시교육청교육연구정보원 「2026학년도 입학생을 위한 2022 개정 교육과정 선택 과목 안내서」</li>
     <li>고급 물리학 같은 과학 계열 고급 과목: 교육부 고시 제2022-33호 별책 20 「과학 계열 선택 과목 교육과정」</li>
     <li>서울대 권장과목: 서울대학교 2028학년도 대학 신입학생 입학전형 안내</li></ul></details>
@@ -897,7 +923,7 @@ function toggle(name, term) {
 document.addEventListener("click", async (e) => {
   if (justDragged) return;
   if (e.target === $("#detail")) return !$("#detail").className && $("#detail").close(); // 그룹이나 질문을 고치다가 바깥을 눌러 잃지 않게
-  const b = e.target.closest("[data-toggle],[data-info],[data-back],[data-hush],[data-jump],[data-fill],[data-clear],[data-copy],[data-print],[data-tab],[data-untarget],[data-close],[data-example],[data-rule],[data-ask],[data-askgo],[data-share],[data-sharecopy],[data-sharesend],[data-import],[data-learned],[data-unfix],[data-onoff],[data-undo],[data-addtext],[data-chip],[data-num],[data-kind],[data-put],[data-addgroup],[data-delgroup],[data-split],[data-saverule],[data-norule],[data-dropown],[data-plan],[data-load]");
+  const b = e.target.closest("[data-toggle],[data-info],[data-back],[data-hush],[data-jump],[data-fill],[data-clear],[data-copy],[data-print],[data-tab],[data-untarget],[data-close],[data-example],[data-rule],[data-ask],[data-asksubject],[data-askgo],[data-share],[data-sharecopy],[data-sharesend],[data-import],[data-learned],[data-unfix],[data-onoff],[data-undo],[data-addtext],[data-chip],[data-num],[data-kind],[data-put],[data-addgroup],[data-delgroup],[data-split],[data-saverule],[data-norule],[data-dropown],[data-plan],[data-load]");
   if (!b) return;
   const d = b.dataset;
   if ("toggle" in d) { toggle(d.toggle, d.term); if (b.closest("dialog")) $("#detail").close(); }
@@ -915,6 +941,7 @@ document.addEventListener("click", async (e) => {
     sync();
   } else if ("rule" in d) openRule(d.rule);
   else if ("ask" in d) openAsk();
+  else if ("asksubject" in d) openAsk(d.asksubject);
   else if ("askgo" in d) copyAsk(e, b);
   else if ("share" in d) openShare();
   else if ("sharecopy" in d) {
@@ -975,7 +1002,7 @@ document.addEventListener("paste", (e) => {
   if (!/[\n\t,]/.test(text)) return;
   e.preventDefault();
   e.target.value = text.replace(/[\n\t]+/g, ", ");
-  addSubjects();
+  addSubjects(true);
 });
 document.addEventListener("click", (e) => {
   const box = e.target.closest?.("summary")?.parentElement, t = box?.dataset.more;

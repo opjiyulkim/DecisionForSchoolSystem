@@ -13,12 +13,16 @@ load = lambda n: json.loads((SRC / n).read_text(encoding="utf-8"))
 key = lambda s: unicodedata.normalize("NFKC", re.sub(r"\s", "", s)).upper()
 
 # ---------- 과목 ----------
-subjects = [s for s in load("subjects.json") if "제2외국어" not in s["name"]]
+# 과목 소개: 서울특별시교육청교육연구정보원 「과목선택길라잡이 선택과목 안내」 (공공데이터포털 15175622, 이용허락범위 제한 없음).
+# 글은 그대로 쓰고 겹친 띄어쓰기만 정리합니다. 제2외국어는 여덟 언어가 같은 소개를 씁니다.
+with (SRC / "subject_guide.csv").open(encoding="utf-8-sig", newline="") as f:
+    about = {key(r["과목"]): " ".join(r["내용"].split()) for r in csv.DictReader(f)}
+subjects = [dict(s, about=about[key(s["name"])]) for s in load("subjects.json") if "제2외국어" not in s["name"]]
 for lang, area in [("독일어", "독일어권"), ("프랑스어", "프랑스어권"), ("스페인어", "스페인어권"), ("중국어", "중국"),
                    ("일본어", "일본"), ("러시아어", "러시아"), ("아랍어", "아랍"), ("베트남어", "베트남")]:
-    for name, typ, page in [(lang, "일반", "138~139"), (f"{lang} 회화", "진로", "140~141"),
-                            (f"심화 {lang}", "진로", "140~141"), (f"{area} 문화", "융합", "142~143")]:
-        subjects.append(dict(name=name, group="제2외국어/한문", type=typ, page=page))
+    for name, typ, page, guide in [(lang, "일반", "138~139", "제2외국어"), (f"{lang} 회화", "진로", "140~141", "제2외국어 회화"),
+                                   (f"심화 {lang}", "진로", "140~141", "심화 제2외국어"), (f"{area} 문화", "융합", "142~143", "제2외국어권 문화")]:
+        subjects.append(dict(name=name, group="제2외국어/한문", type=typ, page=page, about=about[key(guide)]))
 for name, group in [("한국사1", "사회"), ("한국사2", "사회"), ("통합사회1", "사회"), ("통합사회2", "사회"),
                     ("통합과학1", "과학"), ("통합과학2", "과학"), ("과학탐구실험1", "과학"), ("과학탐구실험2", "과학"),
                     ("공통국어1", "국어"), ("공통국어2", "국어"), ("공통수학1", "수학"), ("공통수학2", "수학"),

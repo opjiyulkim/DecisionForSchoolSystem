@@ -125,14 +125,15 @@ export function searchSchools(model, query, limit = 20) {
   return hits.slice(0, limit).map(([, i]) => model.schools[i]);
 }
 
-export function schoolOffer(model, school) {
+/** off: 꺼 둔 학기. terms는 시간표에 있는 학기, open은 그 가운데 계획에 넣는 학기입니다 */
+export function schoolOffer(model, school, off = []) {
   const names = (ids) => new Set(ids.map((i) => model.ref.subjects[i].name));
-  const s1 = names(school[4]), s2 = names(school[5]);
+  const s1 = names(school[4]), s2 = names(school[5]), terms = (n) => [s1.has(n) ? "2-1" : null, s2.has(n) ? "2-2" : null].filter(Boolean);
   return {
     name: school[0], region: school[1], kind: school[2], code: school[3], s1, s2,
     etc: [...new Set([...school[6], ...school[7]])],
     missing: [!s1.size && !school[6].length ? 1 : 0, !s2.size && !school[7].length ? 2 : 0].filter(Boolean),
-    terms: (n) => [s1.has(n) ? "2-1" : null, s2.has(n) ? "2-2" : null].filter(Boolean),
+    terms, open: (n) => terms(n).filter((t) => !off.includes(t)),
     has: (n) => s1.has(n) || s2.has(n),
     all: new Set([...s1, ...s2]),
   };
@@ -191,7 +192,7 @@ export const planned = (plan) => new Set(["1", ...TERMS].flatMap((t) => plan[t] 
 
 /** 그 과목을 들을 수 있는 학기. 선택 그룹을 넣은 학기는 그룹을 보고, 넣지 않은 2학년 학기는 시간표를 봅니다. */
 export const termsOf = (offer, rules, name) =>
-  TERMS.filter((t) => (rules?.[t] ? groupOf(rules[t], name) !== null : offer.terms(name).includes(t)));
+  TERMS.filter((t) => (rules?.[t] ? groupOf(rules[t], name) !== null : offer.open(name).includes(t)));
 
 /** 그 학기보다 앞에서 배우는 과목: 1학년에 배웠다고 표시한 것, 모두 듣는 과목, 담은 과목 */
 export function takenBefore(plan, rules, t) {
@@ -205,7 +206,7 @@ export function barrier(model, offer, plan, rules, name, t, trail = []) {
   if (!STRICT.has(model.byName.get(name)?.group) || LOOSE.has(name)) return "";
   const taken = takenBefore(plan, rules, t), number = (x, n) => typeof groupOf(rules?.[x], n) === "number";
   return model.before(name).find((p) => {
-    if (!model.byName.has(p) || trail.includes(p) || taken.has(p) || number(t, p) || alreadyTaken(model, offer, rules, p)) return false;
+    if (!model.byName.has(p) || trail.includes(p) || taken.has(p) || groupOf(rules?.[t], p) !== null || alreadyTaken(model, offer, rules, p)) return false; // 같은 학기에 듣는 것은 막지 않습니다
     const seen = TERMS.filter((x) => order[x] < order[t] && (rules?.[x] ? number(x, p) : offer.terms(p).includes(x)));
     const room = (x) => { if (!rules?.[x]) return true; const [used, max] = usage(plan, rules, x)[groupOf(rules[x], p)]; return used < max; };
     return seen.length > 0 && !seen.some((x) => room(x) && !barrier(model, offer, plan, rules, p, x, [...trail, name]));
@@ -221,19 +222,40 @@ export function usualSubjects(model, t) {
   return { must, usual: names((s) => !s.adv && most(s) && !must.includes(s.name)), rare: names((s) => !s.adv && !most(s)), hard: names((s) => s.adv) };
 }
 
+/** items 가운데 그룹의 정원 안에서 함께 들을 수 있는 과목. must를 먼저 넣고, 자리가 없으면 앉은 과목을 다른 자리로 옮겨 봅니다.
+ *  spots(과목) = [[자리 이름, 정원], …] */
+function together(items, must, spots) {
+  const seats = new Map();
+  const sit = (n, seen) => spots(n).some(([key, max]) => {
+    if (seen.has(key)) return false;
+    seen.add(key);
+    const now = seats.get(key) || [];
+    if (now.length < max) { seats.set(key, [...now, n]); return true; }
+    const moved = now.find((other) => sit(other, seen));
+    if (moved) seats.set(key, seats.get(key).map((x) => (x === moved ? n : x)));
+    return !!moved;
+  });
+  return [...must, ...items.filter((n) => !must.includes(n))].filter((n) => sit(n, new Set()));
+}
+
 /** state: done(내 계획으로 채움) | later(3학년 과목까지 넣어 채움) | open(2학년 과목으로 채울 수 있음) | next(3학년 그룹의 과목까지 넣으면 채울 수 있음) | check(부족, 학교에 확인) */
 export function evaluate(model, target, offer, plan, rules = {}) {
   const mine = planned(plan), third = new Set([...(plan["3-1"] || []), ...(plan["3-2"] || [])]);
   return requirementsOf(model, target).map((r) => {
-    const got = r.items.filter((n) => mine.has(n)), where = new Map(r.items.map((n) => [n, termsOf(offer, rules, n)]));
-    const open = r.items.filter((n) => where.get(n).length);
+    const got = r.items.filter((n) => mine.has(n)), open = r.items.filter((n) => termsOf(offer, rules, n).length);
     const enough = (list) => list.length >= r.min && r.must.every((m) => list.includes(m));
-    const reach = r.items.filter((n) => mine.has(n) || where.get(n).length); // 이미 담았거나 담을 수 있는 과목
-    const soon = reach.filter((n) => mine.has(n) || where.get(n).some((t) => t[0] !== "3"));
+    // 그룹의 정원은 지키되, 지금 담은 다른 과목은 바꿀 수 있다고 봅니다
+    const spots = (last) => (n) => (plan["1"]?.includes(n) ? [["", Infinity]] : TERMS.filter((t) => order[t] <= order[last]).flatMap((t) => {
+      const g = groupOf(rules[t], n);
+      if (typeof g === "number") return [[`${t}|${g}`, rules[t].n[g]]];
+      return g === "fix" || plan[t]?.includes(n) || (!rules[t] && offer.open(n).includes(t)) ? [["", Infinity]] : [];
+    }));
+    const soon = together(r.items, r.must, spots("2-2")), reach = together(r.items, r.must, spots("3-2")); // 2학년까지, 3학년까지 함께 들을 수 있는 과목
     const lack = Math.max(r.min - reach.length, r.must.filter((m) => !reach.includes(m)).length, 0);
+    const tight = lack > 0 && enough(r.items.filter((n) => spots("3-2")(n).length)); // 과목은 열리지만 같은 그룹이라 함께 고를 수 없음
     // later: 3학년 과목까지 넣어야 채워지는 조건. 3학년은 시간표가 없어서 실제로 열리는지 확인해야 합니다
     const later = enough(got) && !enough(got.filter((n) => !third.has(n)));
-    return { ...r, got, open, lack, state: later ? "later" : enough(got) ? "done" : enough(soon) ? "open" : enough(reach) ? "next" : "check" };
+    return { ...r, got, open, lack, tight, together: reach.length, state: later ? "later" : enough(got) ? "done" : enough(soon) ? "open" : enough(reach) ? "next" : "check" };
   });
 }
 
@@ -360,24 +382,31 @@ export function planRules(model, plan) {
 /** 두 학기 그룹이 같은지. 그룹 순서까지 같아야 같은 것으로 봅니다. */
 export const sameRule = (a, b) => !!a && !!b && a.n.join() === b.n.join() && Object.keys(a.set).length === Object.keys(b.set).length && Object.entries(a.set).every(([n, g]) => b.set[n] === g);
 
-/** 지금 그룹이 어느 입학 연도의 편성표와 같은지. 같은 학기가 하나도 없으면 null
+/** 지금 그룹이 어느 입학 연도의 편성표와 같은지. 같은 학기가 하나도 없으면 null. picked: 불러올 때 고른 해 (예전 주소에는 없음)
  *  years: 두 해의 표가 같으면 둘 다, same: 표 그대로인 학기, left: 고쳤거나 지워서 표와 달라진 학기
  *  따로 기록하지 않고 견주어 보므로, 그룹을 고친 학기는 저절로 편성표가 아닌 것이 됩니다. */
-export function planNow(model, years, rules) {
+export function planNow(model, years, rules, picked = "") {
+  const past = new Set(learned(rules));
   const all = Object.entries(years || {}).map(([year, plan]) => {
     const p = planRules(model, plan), mine = TERMS.filter((t) => p.rules[t]), same = mine.filter((t) => sameRule(rules[t], p.rules[t]));
-    return { ...p, year, same, left: mine.filter((t) => !same.includes(t)) };
-  }).sort((a, b) => b.same.length - a.same.length || a.left.length - b.left.length);
-  const [best] = all;
+    return { ...p, year, same, left: mine.filter((t) => !same.includes(t)), known: learned(p.rules).every((n) => past.has(n)) };
+  }).sort((a, b) => b.same.length - a.same.length || a.left.length - b.left.length || b.known - a.known);
+  const best = all.find((p) => p.year === picked && p.same.length) || all[0];
   if (!best?.same.length) return null;
-  return { ...best, years: all.filter((p) => p.same.join() === best.same.join() && p.left.length === best.left.length).map((p) => p.year) };
+  // 고른 해를 알면 그 해입니다. 표가 아예 같은 다른 해도 함께 적습니다
+  const twin = (p) => TERMS.every((t) => (p.rules[t] && best.rules[t] ? sameRule(p.rules[t], best.rules[t]) : !p.rules[t] && !best.rules[t]));
+  if (best.year === picked) return { ...best, years: all.filter(twin).map((p) => p.year).sort() };
+  // 모르면 지금 그룹으로 구별되지 않는 해를 모두 적고, 해마다 다른 안내는 적지 않습니다
+  const tied = all.filter((p) => p.same.join() === best.same.join() && p.left.length === best.left.length && p.known === best.known);
+  const shared = (key, none) => (tied.every((p) => JSON.stringify(p[key]) === JSON.stringify(best[key])) ? best[key] : none);
+  return { ...best, note: shared("note", ""), swap: shared("swap", []), lack: shared("lack", []), years: tied.map((p) => p.year).sort() };
 }
 
 /** 고른 입학 연도의 편성표로 그룹을 바꿉니다. 표에 없는 학기는 직접 만든 그룹을 남기고, 다른 해의 표에서 온 그룹은 지웁니다. */
-export function usePlan(model, years, year, rules) {
+export function usePlan(model, years, year, rules, picked = "") {
   const all = Object.fromEntries(Object.entries(years).map(([y, plan]) => [y, planRules(model, plan).rules])), fresh = all[year], old = Object.values(all);
   const out = Object.fromEntries(TERMS.map((t) => [t, fresh[t] || (old.some((r) => sameRule(rules[t], r[t])) ? null : rules[t])]).filter((x) => x[1]));
-  const was = planNow(model, years, rules), past = new Set([...learned(rules).filter((n) => !was || !learned(was.rules).includes(n)), ...learned(fresh)]);
+  const was = planNow(model, years, rules, picked), past = new Set([...learned(rules).filter((n) => !was || !learned(was.rules).includes(n)), ...learned(fresh)]);
   return past.size ? { 1: { n: [], set: Object.fromEntries([...past].map((n) => [n, "fix"])) }, ...out } : out;
 }
 
@@ -391,6 +420,14 @@ export function checkRule(rule) {
   });
 }
 
+/** 저장해 둔 그룹에서 지금 자료에 없는 과목을 빼고 lost에 적습니다. 남은 것으로 고르는 수가 맞지 않으면 null */
+export function soundRule(model, rule, lost = []) {
+  const set = {};
+  for (const [n, g] of Object.entries(rule.set)) if (model.byName.has(n)) set[n] = g; else lost.push(n);
+  const out = { ...rule, set };
+  return out.n.length > MAX_GROUPS || checkRule(out).some(Boolean) || !Object.keys(set).length ? null : out;
+}
+
 /** 내 계획에 "모두 듣는 과목"을 더한 것. 대학 조건과 순서를 따질 때 씁니다. */
 export const withFixed = (plan, rules) =>
   Object.fromEntries([["1", learned(rules)], ...TERMS.map((t) => [t, [...new Set([...fixedIn(rules, t), ...(plan[t] || [])])]])]);
@@ -402,6 +439,14 @@ export function usage(plan, rules, t) {
 }
 
 const even = (a, b) => a.score === b.score && a.votes === b.votes && a.weight === b.weight;
+
+/** 담아 볼 순서들. 들을 수 있는 학기가 적은 과목부터, 다섯 과목까지는 모든 순서를 봅니다 */
+function* orders(list, room) {
+  yield [...list].sort((a, b) => room(a) - room(b));
+  if (list.length > 5) return;
+  const mix = function* (rest, done) { if (!rest.length) yield done; for (const x of rest) yield* mix(rest.filter((y) => y !== x), [...done, x]); };
+  yield* mix(list, []);
+}
 
 /** 추천을 그룹마다 정한 수만큼 담습니다. 그룹을 넣지 않은 학기는 비워 두고, 이미 담은 과목은 건드리지 않습니다. */
 export function autoFill(model, recs, offer, plan, rules = {}) {
@@ -417,7 +462,7 @@ export function autoFill(model, recs, offer, plan, rules = {}) {
   };
   const place = (r, trail) => {
     if (at(r.name)) return true;
-    if (trail.includes(r.name)) return false;
+    if (trail.includes(r.name) || r.subject.adv) return false;
     const undo = next;
     next = Object.fromEntries(TERMS.map((t) => [t, [...next[t]]]));
     const fail = () => { next = undo; return false; };
@@ -443,6 +488,16 @@ export function autoFill(model, recs, offer, plan, rules = {}) {
   const fillBlock = (block) => {
     const start = next, had = new Set(block.filter((r) => at(r.name)).map((r) => r.name));
     const out = block.filter((r) => !place(r, []));
+    // 밀려난 과목이 있으면, 순서를 바꿔서 모두 들어가는지 먼저 봅니다. 모두 들어가면 동점 다툼이 아닙니다
+    const first = next, alone = out.filter((r) => { next = start; return place(r, []); });
+    if (alone.length) {
+      const all = block.filter((r) => !out.includes(r) || alone.includes(r));
+      for (const way of orders(all, (r) => inGroup(r.name).length)) {
+        next = start;
+        if (way.every((r) => place(r, []))) return;
+      }
+    }
+    next = first;
     const tried = next, placed = new Map(block.filter((r) => !had.has(r.name) && spot(r.name)).map((r) => [r.name, spot(r.name)]));
     // 혼자였다면 담겼을 과목이 자리가 없어 밀려났다면 동점 다툼입니다
     const full = new Set(out.flatMap((r) => { next = start; return place(r, []) ? spots(r.name) : []; }));
@@ -451,7 +506,7 @@ export function autoFill(model, recs, offer, plan, rules = {}) {
     for (const n of tied) shut.add(placed.get(n));
     if (tied.size) for (const r of block) if (!tied.has(r.name) && !out.includes(r)) place(r, []);
   };
-  const queue = recs.filter((r) => r.score >= 3 || !r.subject.adv); // 고급 과목은 어려워서 후보로만 보여 줍니다
+  const queue = recs.filter((r) => !r.subject.adv); // 고급 과목은 어려워서 늘 후보로만 보여 줍니다
   for (let i = 0, j; i < queue.length; i = j) {
     for (j = i + 1; j < queue.length && even(queue[i], queue[j]);) j++;
     fillBlock(queue.slice(i, j));
@@ -510,7 +565,8 @@ export function josa(word, pair) {
   return `「${word}」${end ? withEnd : without}`;
 }
 
-export function warnings(model, plan, offer, rules = {}) {
+/** past: 꺼 둔 학기에 골라 둔 것 { plan, rules }. 앞 과목을 배웠는지 볼 때만 씁니다 */
+export function warnings(model, plan, offer, rules = {}, past = {}) {
   const out = [], asked = new Set();
   for (const t of TERMS) {
     const rule = rules?.[t];
@@ -520,8 +576,10 @@ export function warnings(model, plan, offer, rules = {}) {
     });
     for (const n of plan[t] || []) if (groupOf(rule, n) === null) out.push({ name: n, text: `${TERM_LABEL[t]}에 담은 ${josa(n, "은/는")} 어느 그룹에도 들어 있지 않아요.` });
   }
-  plan = withFixed(plan, rules);
-  for (const t of TERMS) for (const n of plan[t] || []) {
+  const mine = withFixed(plan, rules);
+  rules = { ...past.rules, ...rules };
+  plan = withFixed({ ...plan, ...past.plan }, rules);
+  for (const t of TERMS) for (const n of mine[t] || []) {
     const strict = STRICT.has(model.byName.get(n)?.group);
     // 앞 학기에 고를 수 있던 과목일 때만 고른 자리에 바로 띄웁니다(term, brief). 학교가 같은 학기에 열거나 열지 않아서 생긴 것은 아래 목록에만 적습니다.
     // unsure: 앞 과목을 여는 학기에 그룹을 아직 넣지 않아서, 고르지 않은 것인지 알 수 없음
@@ -641,8 +699,8 @@ const packRule = (rule) => {
   const codes = (g) => members(rule, g).map(subjectCode).sort().join("");
   return [codes("fix"), ...rule.n.map((n, g) => n.toString(36) + codes(g))].join("-");
 };
-function unpackRule(model, text) {
-  const [fixed, ...groups] = text.split("-"), read = (codes) => (codes.match(/.{4}/g) || []).map((c) => model.codes.get(c)).filter(Boolean);
+function unpackRule(model, text, lost = []) { // lost: 지금 자료에 없는 과목의 부호를 모읍니다
+  const [fixed, ...groups] = text.split("-"), read = (codes) => (codes.match(/.{4}/g) || []).map((c) => model.codes.get(c) || (lost.push(c), "")).filter(Boolean);
   const set = [...read(fixed).map((x) => [x, "fix"]), ...groups.flatMap((g, i) => read(g.slice(1)).map((x) => [x, i]))];
   return { n: groups.map((g) => parseInt(g[0], 36)), set: Object.fromEntries(set.sort((a, b) => model.rank(a[0]) - model.rank(b[0]))) };
 }
@@ -659,6 +717,7 @@ export function encodeState(st) {
   if (st.plan && planned(st.plan).size) p.set("v", "2");
   const rules = packRules(st.rules);
   if (rules.length) p.set("k", rules.join("."));
+  if (rules.length && st.year) p.set("y", st.year); // 편제표를 불러올 때 고른 입학 연도
   // 꺼 둔 학기와, 다시 켤 때 되살릴 내용
   if (st.off && st.off.join() !== DEFAULT_OFF.join()) p.set("o", st.off.join("|"));
   for (const [t, k] of Object.entries(st.parked || {})) {
@@ -672,10 +731,10 @@ export function encodeState(st) {
 export function decodeState(str, model) {
   const p = new URLSearchParams(str);
   // 3학년이 한 칸이던 때의 주소: 몇 학기 과목인지 알 수 없어 모두 1학기에 넣고 알려 줍니다
-  const third = ["p3", "g3", "r3"].some((k) => p.has(k));
-  for (const k of "pgrhqb") if (p.has(k + "3")) p.set(`${k}3-1`, p.get(k + "3"));
+  const move = [..."pgrhqb"].filter((k) => p.has(k + "3") && !p.has(`${k}3-1`)), third = move.some((k) => "pgr".includes(k)); // 새 항목이 함께 있으면 새 항목을 씁니다
+  for (const k of move) p.set(`${k}3-1`, p.get(k + "3"));
   if (p.has("o")) p.set("o", p.get("o").split("|").map((t) => (t === "3" ? "3-1|3-2" : t)).join("|"));
-  const list = (k) => (p.get(k) || "").split("|").filter(Boolean);
+  const list = (k) => (p.get(k) || "").split("|").filter(Boolean), names = (k) => list(k).filter((n) => !model || model.byName.has(n));
   const readRule = (text) => {
     const [n, ...set] = (text ?? "").split("|");
     const num = (n || "").split(",").map(Number);
@@ -683,20 +742,30 @@ export function decodeState(str, model) {
     if (!fixedOnly && (!n || num.length > MAX_GROUPS || num.some((x) => !Number.isInteger(x) || x < 0 || x > 12))) return null;
     return { n: fixedOnly ? [] : num, set: Object.fromEntries(set.filter((x) => x[0] === "f" || (!fixedOnly && +x[0] < num.length)).map((x) => [x.slice(1), x[0] === "f" ? "fix" : +x[0]])) };
   };
-  const rules = {}, parked = {};
+  const rules = {}, parked = {}, lost = [], broken = [];
+  // 지금 자료에 없는 과목이나 수가 맞지 않는 그룹이 화면에 들어가지 않게 거릅니다. 꺼 둔 학기에 치워 둔 것도 같습니다
+  const sound = (t, rule) => {
+    if (!model || !rule || rule.old) return rule;
+    const out = soundRule(model, rule, lost);
+    if (!out && (rule.n.length || Object.keys(rule.set).length)) broken.push(t);
+    return out;
+  };
   for (const t of ["1", ...TERMS]) {
-    const old = !p.has("g" + t), rule = readRule(p.get((old ? "r" : "g") + t)); // r로 시작하는 예전 주소는 적지 않은 과목이 모두 첫 묶음이었습니다
-    if (rule) rules[t] = old ? { ...rule, old: true } : rule;
-    const away = p.has("j" + t) && model ? unpackRule(model, p.get("j" + t)) : readRule(p.get("h" + t));
-    if (away || p.has("q" + t)) parked[t] = { rule: away, plan: list("q" + t), auto: list("b" + t) };
+    const old = !p.has("g" + t), read = readRule(p.get((old ? "r" : "g") + t)); // r로 시작하는 예전 주소는 적지 않은 과목이 모두 첫 묶음이었습니다
+    const rule = sound(t, read && old ? { ...read, old: true } : read);
+    if (rule) rules[t] = rule;
+    const away = sound(t, p.has("j" + t) && model ? unpackRule(model, p.get("j" + t), lost) : readRule(p.get("h" + t)));
+    if (away || p.has("q" + t)) parked[t] = { rule: away, plan: names("q" + t), auto: names("b" + t) };
   }
   if (model) for (const part of (p.get("k") || "").split(".").filter(Boolean)) {
     const t = Object.keys(SHARE_TERM).find((x) => SHARE_TERM[x] === part[0]);
-    if (t) rules[t] = unpackRule(model, part.slice(1));
+    const rule = t && sound(t, unpackRule(model, part.slice(1), lost));
+    if (rule) rules[t] = rule;
   }
   const used = (t) => rules[t] || p.has("p" + t);
   const off = p.has("o") ? list("o").filter((t) => TERMS.includes(t) && !used(t)) : DEFAULT_OFF.filter((t) => !used(t));
-  return { school: p.get("s") || "", dept: p.get("d") || "", targets: list("u"), plan: Object.fromEntries(TERMS.map((t) => [t, list("p" + t)])), auto: list("a"), rules, off, parked, ...(p.has("x") ? { example: true } : {}),
+  return { school: p.get("s") || "", dept: p.get("d") || "", targets: list("u"), plan: Object.fromEntries(TERMS.map((t) => [t, names("p" + t)])), auto: names("a"), rules, off, parked, ...(p.get("y") ? { year: p.get("y") } : {}), ...(p.has("x") ? { example: true } : {}),
+    ...(lost.length ? { lost: new Set(lost).size } : {}), ...(broken.length ? { broken } : {}),
     ...(third ? { third } : {}), ...(!p.has("v") && !p.has("a") && TERMS.some((t) => p.has("p" + t)) ? { old: true } : {}) }; // old: 자동 담기 기록이 없던 때 저장한 주소
 }
 
@@ -712,15 +781,15 @@ export function decodeShare(model, text) {
   const cut = text.lastIndexOf("."), body = text.slice(0, cut);
   if (cut < 0 || hash(body).slice(-3) !== text.slice(cut + 1)) return null;
   const [code, ...parts] = body.split("."), school = model.schools.find((s) => s[3] === code);
-  const rules = {};
+  const rules = {}, lost = [];
   for (const part of parts) {
     const t = part[0] === "c" ? "3-1" : Object.keys(SHARE_TERM).find((k) => SHARE_TERM[k] === part[0]);
     if (!t) return null;
-    const rule = unpackRule(model, part.slice(1));
+    const rule = unpackRule(model, part.slice(1), lost);
     if (rule.n.length > MAX_GROUPS || checkRule(rule).some(Boolean)) return null;
     rules[t] = rule;
   }
-  return school && Object.keys(rules).length ? { school, rules, ...(parts.some((x) => x[0] === "c") ? { third: true } : {}) } : null;
+  return school && Object.keys(rules).length ? { school, rules, ...(parts.some((x) => x[0] === "c") ? { third: true } : {}), ...(lost.length ? { lost: new Set(lost).size } : {}) } : null;
 }
 
 export function allTargets(ref) {

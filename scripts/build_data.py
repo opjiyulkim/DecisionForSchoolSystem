@@ -149,9 +149,9 @@ for i, s in enumerate(subjects):
 
 OUT.mkdir(parents=True, exist_ok=True)
 dump = lambda n, o: (OUT / n).write_text(json.dumps(o, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-dump("schools.json", dict(year=2026, schools=schools))
-# 편성표는 과목을 번호로 적습니다. 두 파일이 같은 과목 목록에서 나왔는지 앱에서 이 표시로 견주어 봅니다.
+# 시간표와 편성표는 과목을 번호로 적습니다. 세 파일이 같은 과목 목록에서 나왔는지 앱에서 이 표시로 견주어 봅니다.
 stamp = hashlib.md5("|".join([s["name"] for s in subjects] + extras).encode()).hexdigest()[:8]
+dump("schools.json", dict(year=2026, stamp=stamp, schools=schools))
 dump("reference.json", dict(stamp=stamp, sampled=sampled, subjects=subjects, extras=extras, departments=departments, snu=units, universities=universities))
 dump("plans.json", dict(stamp=stamp, schools=school_plans))
 if __name__ == "__main__":

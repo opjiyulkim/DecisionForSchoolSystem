@@ -98,7 +98,7 @@ h2 { font-size: 1.6rem; font-weight: 800; letter-spacing: -.03em; margin: 0; lin
 .subs { list-style: none; margin: 0; padding: 0 0 6px; }
 .sub { display: flex; flex-wrap: wrap; align-items: center; }
 /* 앞 과목을 고르지 않은 과목: 고른 뒤에는 바로 아래에 까닭을, 3학년에서는 빨간 줄로 고를 수 없다고 알립니다 */
-.order { flex: 1 0 100%; margin: -2px 0 6px; padding: 0 14px 0 48px; color: var(--bad); font-size: .9rem; font-weight: 650; } .order .link { color: var(--ink); font-size: .88rem; white-space: nowrap; }
+.order { flex: 1 0 100%; margin: -2px 0 6px; padding: 0 14px 0 48px; color: var(--bad); font-size: .9rem; font-weight: 650; } .order.soft { color: var(--soft); font-weight: 500; } .order .link { color: var(--ink); font-size: .88rem; white-space: nowrap; }
 .why.need { color: var(--bad); font-weight: 650; } .no .tick { cursor: not-allowed; } .no .tick:hover { background: none; } .no .tick i { border-color: var(--line); color: var(--bad); }
 .no .name, .chip.no > span { color: var(--soft); text-decoration: line-through; text-decoration-color: var(--bad); text-decoration-thickness: 2px; } .no .why { color: var(--bad); } .tip.few { color: var(--bad); }
 #order:not(:empty) { position: fixed; z-index: 5; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(600px, calc(100% - 24px)); display: flex; align-items: center; gap: 10px 16px; padding: 14px 10px 14px 18px; background: var(--paper); border: 2px solid var(--bad); border-radius: 8px; box-shadow: 0 8px 28px rgb(0 0 0 / .22); }

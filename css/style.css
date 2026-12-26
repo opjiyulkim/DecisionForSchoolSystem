@@ -162,7 +162,7 @@ dialog.wide[open] { display: flex; flex-direction: column; overflow: hidden; }
 .kind { padding: 12px 0 14px; border-top: 1px solid var(--line); } .kindhead { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; } .kindhead b { color: var(--c); font-weight: 800; } .kindhead .link { font-size: .88rem; font-weight: 500; color: var(--soft); padding: 4px 0; }
 .adder { padding: 12px 0 14px; border-top: 1px solid var(--line); } .adder label { display: block; font-weight: 800; margin-bottom: 8px; } .adder > div { display: flex; gap: 8px; }
 .adder input { flex: 1; min-width: 0; height: 46px; padding: 0 12px; border: 1.5px solid var(--edge); border-radius: 4px; background: #fff; } .adder .btn { flex: none; background: var(--ink); color: #fff; } .adder p { margin: 8px 0 0; color: var(--soft); font-size: .92rem; }
-.guess b { color: var(--ink); } .guess p { margin: 0 0 10px; color: var(--soft); font-size: .92rem; } .guess .chip:not(.sel) { border-style: dashed; border-color: var(--edge); background: none; }
+.guess b { color: var(--ink); font-weight: 800; } .guess summary { color: var(--soft); padding: 4px 0 8px; } .guess p { margin: 0 0 10px; color: var(--soft); font-size: .92rem; } .guess .chip:not(.sel) { border-style: dashed; border-color: var(--edge); background: none; }
 .did { color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .zones { overflow: auto; padding: 18px 24px 24px; display: grid; gap: 14px; align-content: start; }
 .zone { margin: 0; min-width: 0; border: 2px solid var(--line); border-radius: 6px; padding: 14px 16px 16px; background: #fff; }

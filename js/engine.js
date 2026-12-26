@@ -21,7 +21,7 @@ const EDGES = [
   ["물리학", "역학과 에너지"], ["물리학", "전자기와 양자"], ["화학", "물질과 에너지"], ["화학", "화학 반응의 세계"],
   ["생명과학", "세포와 물질대사"], ["생명과학", "생물의 유전"], ["지구과학", "지구시스템과학"], ["지구과학", "행성우주과학"],
   ["정보", "인공지능 기초"], ["정보", "데이터 과학"], ["한문", "한문 고전 읽기"],
-  // 과학 계열의 심화 과목
+  // 과학 계열의 고급 과목
   ["대수", "고급 대수"], ["기하", "고급 기하"], ["미적분Ⅱ", "고급 미적분"],
   ["물리학", "고급 물리학"], ["화학", "고급 화학"], ["생명과학", "고급 생명과학"], ["지구과학", "고급 지구과학"],
   ["물리학", "물리학 실험"], ["화학", "화학 실험"], ["생명과학", "생명과학 실험"], ["지구과학", "지구과학 실험"],
@@ -78,18 +78,26 @@ export function byWordStart(list, q, nameOf) {
   return [...list].sort((a, b) => late(a) - late(b));
 }
 
-/** 편제표를 붙여넣은 글에서 과목 이름을 찾습니다. 긴 이름부터 찾아 "고급 물리학"을 "물리학"으로 잘못 읽지 않습니다. */
+/** 편제표를 붙여넣은 글에서 과목 이름을 찾습니다. 긴 이름부터 찾아 "고급 물리학"을 "물리학"으로 잘못 읽지 않습니다.
+ *  안내서에 없는 과목(국제 정치 등)은 짧은 이름도 많아서 앞뒤가 끊긴 말일 때만 찾습니다. */
 export function findSubjects(model, text, common = false) {
-  const plain = (s) => s.normalize("NFKC").replace(/[\s·・ㆍ]/g, "").toUpperCase();
-  const keys = model.ref.subjects.flatMap((s) => {
-    const k = plain(s.name), n = k.replace(/II$/, "2").replace(/([^I])I$/, "$11");
-    return [[k, s], ...(n !== k ? [[n, s]] : [])];
-  }).sort((a, b) => b[0].length - a[0].length);
+  const gap = /[\s.·・ᆞ‧∙•⋅]/, plain = (s) => [...s.normalize("NFKC")].filter((c) => !gap.test(c)).join("").toUpperCase();
+  const known = new Set(model.ref.subjects.map((s) => s.name));
+  const keys = model.all.flatMap((s) => {
+    if (s.extra && ["Ⅰ", "1"].some((n) => known.has(s.name + n))) return []; // "영어"처럼 번호가 빠진 이름은 어느 과목인지 알 수 없습니다
+    const k = plain(s.name), digit = k.replace(/([^IVX])(I{1,2})$/, (_, c, n) => c + n.length), roman = s.extra ? k.replace(/(\D)([12])$/, (_, c, n) => c + "I".repeat(n)) : k;
+    return [...new Set([k, digit, roman])].map((x) => [x, s]);
+  }).sort((a, b) => b[0].length - a[0].length || !!a[1].extra - !!b[1].extra);
   const found = new Set(), missed = [];
   for (const part of text.split(/[\n\t,;|/]+/)) {
-    let rest = plain(part), hit = false;
-    for (const [k, s] of keys) while (rest.includes(k)) {
-      rest = rest.replace(k, " ");
+    const cuts = new Set(); // 띄어 쓴 자리
+    let rest = "", hit = false;
+    for (const c of part.normalize("NFKC").toUpperCase()) if (gap.test(c)) cuts.add(rest.length); else rest += c;
+    const edge = (i, c) => !c || cuts.has(i) || !/[가-힣A-Z]/.test(c);
+    for (const [k, s] of keys) for (let i = rest.indexOf(k); i >= 0; i = rest.indexOf(k, i + 1)) {
+      const end = i + k.length, credit = /\d$/.test(k) && cuts.has(end - 1) && /\d/.test(rest[end] || ""); // "드로잉 4 3"의 4는 이름이 아니라 학점입니다
+      if (s.extra && (credit || !edge(i, rest[i - 1]) || !edge(end, rest[end]))) continue;
+      rest = rest.slice(0, i) + " ".repeat(k.length) + rest.slice(end);
       hit = true;
       if (common || s.type !== "공통" || s.name.startsWith("한국사")) found.add(s.name);
     }
@@ -271,12 +279,12 @@ export function recommend(model, { offer, dept, targets = [], rules = {} }) {
       if (!seen.has(p)) { seen.add(p); queue.push(p); }
     }
   }
-  // 관련 과목의 심화 과목은 후보로만 쓰도록 약하게. 수학은 미적분Ⅱ나 기하까지 듣는 진로일 때만 권합니다.
+  // 관련 과목의 고급 과목은 후보로만 쓰도록 약하게. 수학은 미적분Ⅱ나 기하까지 듣는 진로일 때만 권합니다.
   const strong = (n) => (map.get(n)?.score || 0) >= 3;
   for (const s of model.ref.subjects) {
     if (!s.adv || (s.group === "수학" && !strong("미적분Ⅱ") && !strong("기하"))) continue;
     const p = model.before(s.name).find(strong);
-    if (p) add(s.name, 2, `「${p}」의 심화`);
+    if (p) add(s.name, 2, `「${p}」의 고급 과목`);
   }
   // 점수가 같으면 그 학과 모집단위들이 많이 권장하는 과목, 그다음은 관련 과목이 많은 교과를 먼저
   const votes = votesFor(model, dept);
@@ -411,7 +419,7 @@ export function autoFill(model, recs, offer, plan, rules = {}) {
     for (const n of tied) shut.add(placed.get(n));
     if (tied.size) for (const r of block) if (!tied.has(r.name) && !out.includes(r)) place(r, []);
   };
-  const queue = recs.filter((r) => r.score >= 3 || !r.subject.adv); // 심화 과목은 어려워서 후보로만 보여 줍니다
+  const queue = recs.filter((r) => r.score >= 3 || !r.subject.adv); // 고급 과목은 어려워서 후보로만 보여 줍니다
   for (let i = 0, j; i < queue.length; i = j) {
     for (j = i + 1; j < queue.length && even(queue[i], queue[j]);) j++;
     fillBlock(queue.slice(i, j));
@@ -507,7 +515,7 @@ export function lineMap(model, group, offer, highlight) {
   const use = model.edges.filter(([a, b]) => {
     const s = model.byName.get(b);
     if (!s || s.group !== group) return false;
-    if (s.adv && !offer.has(b) && !highlight.has(b)) return false; // 심화 과목은 관계있을 때만
+    if (s.adv && !offer.has(b) && !highlight.has(b)) return false; // 고급 과목은 관계있을 때만
     if (!lang) return true;
     const base = b.replace(/^심화 | 회화$/g, "");
     return offer.has(a) || offer.has(b) || highlight.has(b) || offer.has(base);

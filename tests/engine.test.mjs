@@ -269,7 +269,7 @@ test("1학년에 배웠다고 표시한 과목은 앞 과목으로 인정한다"
   assert.deepEqual(E.decodeState(E.encodeState({ rules: shareRules }), m).rules[1], shareRules[1]);
 });
 
-test("심화 과목은 자동으로 담지 않고 후보로만 보여 준다", () => {
+test("고급 과목은 자동으로 담지 않고 후보로만 보여 준다", () => {
   const offer = offerOf("거창대성고"), recs = E.recommend(m, { offer, dept: dept("기계공학과") });
   const next = E.autoFill(m, recs, offer, empty(), shareRules);
   assert.ok(![...E.planned(next)].some((n) => m.byName.get(n).adv), JSON.stringify(next));
@@ -323,6 +323,18 @@ test("붙여넣은 편제표에서 과목 이름을 찾는다", () => {
   assert.deepEqual(found.sort(), ["고급 물리학", "물리학", "미적분Ⅱ", "영어Ⅱ", "화학 반응의 세계", "기술·가정", "심화 영어 독해와 작문"].sort());
   assert.ok(missed.includes("없는과목이름"));
   assert.deepEqual(E.findSubjects(m, "고급 물리학").found, ["고급 물리학"]);
+  // 공문서에 쓰는 여러 가운뎃점
+  for (const dot of ["·", "・", "ㆍ", "‧", "•", "∙", ".", " "]) assert.deepEqual(E.findSubjects(m, `기술${dot}가정`).found, ["기술·가정"], dot);
+});
+
+test("안내서에 없는 고급 과목도 이름으로 찾고, 비슷한 과목으로 잘못 읽지 않는다", () => {
+  const find = (text) => E.findSubjects(m, text).found.sort();
+  assert.deepEqual(find("국제 정치"), ["국제 정치"]); // "정치"가 아님
+  assert.deepEqual(find("사회 진로 국제 경제 4 3, 심화 영어 독해1(3)"), ["국제 경제", "심화 영어 독해Ⅰ"]);
+  assert.deepEqual(find("도시의 미래 탐구"), ["도시의 미래 탐구"]); // "미래 탐구"가 아님
+  assert.deepEqual(find("예술 진로 드로잉 4 3"), ["드로잉"]); // 뒤의 숫자는 학점
+  assert.deepEqual(E.findSubjects(m, "영어").missed, ["영어"]); // 번호가 없으면 어느 과목인지 알 수 없음
+  for (const s of m.ref.subjects) assert.deepEqual(E.findSubjects(m, s.name, true).found, [s.name]);
 });
 
 test("1학년은 처음에 꺼져 있고, 1학년 그룹이나 과목이 있는 주소는 켜진 채로 열린다", () => {

@@ -278,7 +278,7 @@ function board(recs) {
   const gap = offer.missing.length ? `<p class="note">이 학교는 나이스에 ${offer.missing.join("·")}학기 시간표가 올라와 있지 않아요. 그 학기에 열리는 과목이 추천의 3학년 칸에 나타날 수 있으니 학교 편제표와 함께 봐 주세요.</p>` : "";
   const etc = offer.etc.length ? `<p class="etc">그 밖에 시간표에 보이는 과목: ${esc(offer.etc.slice(0, 24).join(", "))}${offer.etc.length > 24 ? " 등" : ""}</p>` : "";
   return `<section id="sec-plan"><p class="paper">${esc(offer.name)}${dept ? `, ${esc(dept.name)}` : ""}</p><div class="sec-head"><div><h2>${dept ? `${esc(dept.name)}로 가는 과목 계획` : "학기별 과목 계획"}</h2><p>${hint}</p></div>
-    <div class="acts">${good.length && E.TERMS.some((t) => st.rules[t]) ? `<button type="button" class="btn main" data-fill data-f="fill">추천대로 담기</button>` : ""}${!st.example && E.TERMS.some((t) => st.rules[t]) ? `<button type="button" class="btn" data-share data-f="share">그룹 공유</button>` : ""}${E.planned(st.plan).size ? `<button type="button" class="btn quiet" data-clear data-f="clear">비우기</button><button type="button" class="btn quiet" data-copy data-f="copy">내 계획 링크 복사</button><button type="button" class="btn quiet" data-print>인쇄</button>` : ""}</div></div>
+    <div class="acts">${good.length && E.TERMS.some((t) => st.rules[t]) ? `<button type="button" class="btn main" data-fill data-f="fill">추천대로 담기</button>` : ""}<button type="button" class="btn" data-ask data-f="ask">이 계획을 챗봇에게 묻기</button>${!st.example && E.TERMS.some((t) => st.rules[t]) ? `<button type="button" class="btn" data-share data-f="share">그룹 공유</button>` : ""}${E.planned(st.plan).size ? `<button type="button" class="btn quiet" data-clear data-f="clear">비우기</button><button type="button" class="btn quiet" data-copy data-f="copy">내 계획 링크 복사</button><button type="button" class="btn quiet" data-print>인쇄</button>` : ""}</div></div>
     ${sample}${kept}${gap}${voc}${terms}${taken}<div class="board">${cols}</div>${etc}
     ${warn.length ? `<ul class="warns">${warn.map((w) => `<li>${esc(w.text)}${w.ask ? ` <button type="button" class="link" data-learned="${esc(w.ask)}">1학년에 배웠어요</button>` : ""}</li>`).join("")}</ul>` : ""}</section>`;
 }
@@ -506,6 +506,35 @@ function applyRules() {
   sync();
 }
 
+// ---------- 챗봇에게 묻기 ----------
+function openAsk() {
+  const text = E.askText(model, { offer, dept, targets: chosen, plan: st.plan, rules: st.rules, terms: active(), example: st.example }), d = $("#detail");
+  d.className = "talk";
+  d.innerHTML = `<h3 id="d-title">챗봇에게 물어볼 내용</h3><p class="lead">지금 계획을 질문으로 정리했어요. 복사해서 챗봇 대화창에 붙여넣으세요. 궁금한 점은 고쳐 써도 돼요.</p>
+    <textarea id="asktext" spellcheck="false" aria-label="챗봇에 붙여넣을 질문">${esc(text)}</textarea>
+    <p class="must" id="askstate" role="status">붙여넣은 글은 챗봇 서버로 보내져요. 이름이나 연락처는 적지 마세요.</p>
+    <div class="acts"><a class="btn main" href="${BOT}" target="_blank" rel="noopener" data-askgo autofocus>복사하고 챗봇 열기</a><button type="button" class="btn quiet" data-close>닫기</button></div>`;
+  d.showModal();
+}
+
+/** 새 창이 열리면 이 화면은 초점을 잃어 클립보드 API가 실패할 수 있습니다. 그래서 누르는 순간 바로 끝나는 방식으로 복사합니다. */
+function copyAsk(e, link) {
+  const box = $("#asktext"), say = $("#askstate");
+  box.focus();
+  box.setSelectionRange(0, box.value.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { /* 복사를 막은 브라우저 */ }
+  if (ok) {
+    link.focus();
+    say.textContent = "복사했어요. 챗봇 대화창에 붙여넣으세요.";
+  } else {
+    e.preventDefault(); // 글이 골라진 채로 두고, 직접 복사한 뒤 다시 누르면 챗봇이 열립니다
+    delete link.dataset.askgo;
+    link.textContent = "챗봇 열기";
+    say.textContent = "자동으로 복사하지 못했어요. 위 글을 직접 복사한 뒤 챗봇을 열어 주세요.";
+  }
+}
+
 // ---------- 그룹 공유 ----------
 const summary = (rules) => E.TERMS.filter((t) => rules[t]).map((t) => {
   const r = rules[t], fixed = E.fixedIn(rules, t).length;
@@ -662,7 +691,7 @@ function notes() {
     <li>학과별 관련 과목: 서울특별시교육청교육연구정보원 「2026학년도 입학생을 위한 2022 개정 교육과정 선택 과목 안내서」</li>
     <li>고급 물리학 같은 과학 계열 심화 과목: 교육부 고시 제2022-33호 별책 20 「과학 계열 선택 과목 교육과정」</li>
     <li>서울대 권장과목: 서울대학교 2028학년도 대학 신입학생 입학전형 안내</li></ul></details>
-    <p>입력한 내용은 이 기기와 주소창에만 남고 서버로 보내지 않아요.</p>`;
+    <p>입력한 내용은 이 기기와 주소창에만 남고 서버로 보내지 않아요. 챗봇에 직접 붙여넣은 글만 챗봇 서버로 보내져요.</p>`;
 }
 
 // ---------- 동작 ----------
@@ -676,8 +705,8 @@ function toggle(name, term) {
 
 document.addEventListener("click", async (e) => {
   if (justDragged) return;
-  if (e.target === $("#detail")) return $("#detail").className !== "wide" && $("#detail").close(); // 그룹을 만들다가 바깥을 눌러 잃지 않게
-  const b = e.target.closest("[data-toggle],[data-info],[data-fill],[data-clear],[data-copy],[data-print],[data-tab],[data-untarget],[data-close],[data-example],[data-rule],[data-share],[data-sharecopy],[data-sharesend],[data-import],[data-learned],[data-unfix],[data-onoff],[data-undo],[data-addtext],[data-chip],[data-num],[data-kind],[data-put],[data-addgroup],[data-delgroup],[data-split],[data-saverule],[data-norule],[data-dropown]");
+  if (e.target === $("#detail")) return !$("#detail").className && $("#detail").close(); // 그룹이나 질문을 고치다가 바깥을 눌러 잃지 않게
+  const b = e.target.closest("[data-toggle],[data-info],[data-fill],[data-clear],[data-copy],[data-print],[data-tab],[data-untarget],[data-close],[data-example],[data-rule],[data-ask],[data-askgo],[data-share],[data-sharecopy],[data-sharesend],[data-import],[data-learned],[data-unfix],[data-onoff],[data-undo],[data-addtext],[data-chip],[data-num],[data-kind],[data-put],[data-addgroup],[data-delgroup],[data-split],[data-saverule],[data-norule],[data-dropown]");
   if (!b) return;
   const d = b.dataset;
   if ("toggle" in d) { toggle(d.toggle, d.term); if (b.closest("dialog")) $("#detail").close(); }
@@ -687,6 +716,8 @@ document.addEventListener("click", async (e) => {
     fill();
     sync();
   } else if ("rule" in d) openRule(d.rule);
+  else if ("ask" in d) openAsk();
+  else if ("askgo" in d) copyAsk(e, b);
   else if ("share" in d) openShare();
   else if ("sharecopy" in d) {
     const box = $("#sharelink");

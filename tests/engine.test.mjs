@@ -341,3 +341,27 @@ test("1학년 그룹에 넣은 과목을 추천하고 앞 과목으로 인정한
   assert.deepEqual(E.warnings(m, plan, offer, rules), []);
   assert.ok(E.warnings(m, { ...plan, "1-2": ["정보"] }, offer, rules).some((w) => w.text.includes("「대수」"))); // 그룹에 있는데 안 고름
 });
+
+test("챗봇에게 물어볼 글: 고른 과목, 남은 자리, 못 채운 권장과목을 적고 꺼 둔 학기는 뺀다", () => {
+  const offer = offerOf("화명고"), t = target("서울대:공과대학 기계공학부");
+  const rules = { 1: shareRules[1], "2-1": shareRules["2-1"], 3: { n: [1], set: { 미적분Ⅱ: 0, 기하: 0 } } };
+  const ask = (more) => E.askText(m, { offer, dept: dept("기계공학과"), targets: [t], plan: { ...empty(), "2-1": ["물리학", "화학"], 3: ["기하"] }, rules, terms: ["2-1", "3"], ...more });
+  const text = ask();
+  for (const line of ["학교: 화명고등학교 (부산광역시 북구, 일반고)", "희망 학과: 기계공학과", "견주어 볼 대학: 서울대 공과대학 기계공학부", "1학년에 배운 과목: 대수", "- 모두 듣는 과목: 문학",
+    "- 물리학, 화학, 생명과학, 지구과학 중 3과목: 물리학, 화학을 골랐고 1과목이 남았어요", "- 정치, 윤리와 사상 중 1과목: 아직 못 골랐어요",
+    "[3학년] 실제로 열리는지는 학교에 확인해야 해요", "- 미적분Ⅱ, 기하 중 1과목: 기하를 골랐어요", "- 서울대 공과대학 기계공학부: 기하와 미적분Ⅱ 모두",
+    "- 남은 2자리는 무엇으로 채우면 좋을지 이유와 함께 견주어 주세요."]) assert.ok(text.split("\n").includes(line), `${line}\n---\n${text}`);
+  assert.ok(!text.includes("예시"));
+  assert.ok(ask({ example: true }).includes("실제 편제와 달라요"));
+  assert.ok(!ask({ terms: ["2-1"] }).includes("[3학년]"));
+  assert.ok(ask({ plan: { ...empty(), "2-1": ["정치", "윤리와 사상"] } }).includes("정치, 윤리와 사상을 골라서 1과목이 넘쳐요"));
+});
+
+test("챗봇에게 물어볼 글: 그룹이 없으면 고르는 수를 지어내지 않고, 모든 학교에서 만들 수 있다", () => {
+  for (const s of m.schools) {
+    const text = E.askText(m, { offer: E.schoolOffer(m, s), dept: null, plan: empty(), terms: ["2-1", "2-2", "3"] });
+    assert.ok(text.startsWith("고등학교 과목 선택") && text.includes(`학교: ${s[0]} (`) && text.length < 1500, s[0]);
+    assert.ok(!/중 \d+과목|남은 \d+자리|undefined|null|NaN/.test(text), text);
+    if (s[4].length || s[5].length) assert.ok(text.includes("몇 과목을 고르게 하는지는 아직 다 확인하지 못했어요"), s[0]);
+  }
+});

@@ -492,6 +492,48 @@ export function lineMap(model, group, offer, highlight) {
   return { nodes: [...nodes].map(([name, col]) => ({ name, col, row: rows.get(name) })), edges: use, rows: row, cols: cols.length, loose };
 }
 
+// ---------- 챗봇에게 물어볼 글 ----------
+/** 지금 계획을 질문으로 정리합니다. 챗봇은 이 화면을 모르므로 그룹까지 풀어 적고, 모르는 것은 모른다고 적습니다. */
+export function askText(model, { offer, dept, targets = [], plan, rules = {}, terms = TERMS, example = false }) {
+  const list = (names) => names.join(", "), picked = (names) => `${list(names)}${josa(names.at(-1), "을/를").slice(-1)}`;
+  const past = learned(rules), about = [`학교: ${offer.name} (${offer.region}, ${offer.kind})`, `희망 학과: ${dept ? dept.name : "아직 못 정했어요"}`];
+  if (targets.length) about.push(`견주어 볼 대학: ${list(targets.map((t) => t.name))}`);
+  if (past.length) about.push(`1학년에 배운 과목: ${list(past)}`);
+  let left = 0, unsure = false;
+  for (const t of terms) {
+    const rule = rules[t], mine = plan[t] || [], rows = [];
+    if (rule) {
+      const fixed = fixedIn(rules, t), stray = mine.filter((n) => groupOf(rule, n) === null);
+      if (fixed.length) rows.push(`모두 듣는 과목: ${list(fixed)}`);
+      usage(plan, rules, t).forEach(([used, max], g) => {
+        const got = mine.filter((n) => groupOf(rule, n) === g), gap = max - used;
+        left += Math.max(gap, 0);
+        rows.push(`${list(members(rule, g))} 중 ${max}과목: ${!used ? "아직 못 골랐어요" : gap > 0 ? `${picked(got)} 골랐고 ${gap}과목이 남았어요` : gap < 0 ? `${picked(got)} 골라서 ${-gap}과목이 넘쳐요` : `${picked(got)} 골랐어요`}`);
+      });
+      if (stray.length) rows.push(`그룹에 없는데 담은 과목: ${list(stray)}`);
+    } else {
+      const open = [...(t === "2-1" ? offer.s1 : t === "2-2" ? offer.s2 : [])];
+      if (mine.length) rows.push(`담은 과목: ${list(mine)}`);
+      if (open.length) rows.push(`${model.year}학년도 시간표에 있는 과목: ${list(open)}`);
+      if (rows.length) unsure = true;
+    }
+    if (rows.length) about.push("", `[${TERM_LABEL[t]}]${t === "3" ? " 실제로 열리는지는 학교에 확인해야 해요" : ""}`, ...rows.map((x) => `- ${x}`));
+  }
+  if (unsure) about.push("", "학교에서 몇 과목을 고르게 하는지는 아직 다 확인하지 못했어요.");
+  const full = withFixed(plan, rules);
+  const lack = targets.flatMap((t) => evaluate(model, t, offer, full).filter((r) => r.state === "open" || r.state === "check").map((r) => `- ${t.name}: ${r.label}`));
+  if (lack.length) about.push("", "[아직 못 채운 대학 권장과목]", ...lack);
+  // 고쳐 쓰기 쉽게 질문을 맨 위에 둡니다
+  const asks = [];
+  if (terms.some((t) => plan[t]?.length)) {
+    asks.push(dept ? `이 계획이 ${dept.name}에 잘 맞는지, 빠진 과목이나 순서가 어색한 곳이 있는지 알려 주세요.` : "이 계획이 어떤 학과와 잘 맞는지 알려 주세요.");
+    if (left) asks.push(`남은 ${left}자리는 무엇으로 채우면 좋을지 이유와 함께 견주어 주세요.`);
+  } else asks.push(dept ? `${dept.name}에 가려면 어떤 과목을 고르면 좋을지 이유와 함께 알려 주세요.` : "진로를 아직 못 정했어요. 어떤 기준으로 과목을 고르면 좋을지 알려 주세요.");
+  if (lack.length) asks.push("못 채운 대학 권장과목은 언제 무엇으로 채우면 좋을지 알려 주세요.");
+  return ["고등학교 과목 선택을 상담해 주세요.", ...(example ? ["(둘러보기용 예시라서 선택 그룹과 숫자는 이 학교의 실제 편제와 달라요.)"] : []),
+    "", "[궁금한 점]", ...asks.map((x) => `- ${x}`), "", ...about].join("\n");
+}
+
 // ---------- 주소 저장 ----------
 export function encodeState(st) {
   const p = new URLSearchParams();

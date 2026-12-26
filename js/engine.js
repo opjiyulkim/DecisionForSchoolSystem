@@ -31,6 +31,8 @@ const EDGES = [
 export const COMMON = ["공통국어", "공통수학", "공통영어", "통합사회", "한국사", "통합과학"];
 // 앞 단계를 건너뛰면 실제로 따라가기 어려운 교과. 추천할 때 앞 과목을 함께 끌어옵니다.
 const STRICT = new Set(["수학", "과학", "제2외국어/한문"]);
+// 그 가운데 앞 과목 없이 여는 학교도 있어 막지는 않는 과목. 경기·전북 편성표에서 나머지는 95% 넘게 앞 과목을 먼저 엽니다
+const LOOSE = new Set(["경제 수학", "인공지능 수학", "실용 통계", "한문 고전 읽기"]);
 
 export const SCIENCE_CAREER = ["역학과 에너지", "전자기와 양자", "물질과 에너지", "화학 반응의 세계", "세포와 물질대사", "생물의 유전", "지구시스템과학", "행성우주과학"];
 const AREA = {
@@ -190,6 +192,34 @@ export const planned = (plan) => new Set(["1", ...TERMS].flatMap((t) => plan[t] 
 /** 그 과목을 들을 수 있는 학기. 선택 그룹을 넣은 학기는 그룹을 보고, 넣지 않은 2학년 학기는 시간표를 봅니다. */
 export const termsOf = (offer, rules, name) =>
   TERMS.filter((t) => (rules?.[t] ? groupOf(rules[t], name) !== null : offer.terms(name).includes(t)));
+
+/** 그 학기보다 앞에서 배우는 과목: 1학년에 배웠다고 표시한 것, 모두 듣는 과목, 담은 과목 */
+export function takenBefore(plan, rules, t) {
+  const full = withFixed(plan, rules);
+  return new Set(["1", ...TERMS].filter((x) => order[x] < order[t]).flatMap((x) => full[x]));
+}
+
+/** 앞 학기에 고를 수 있던 앞 과목을 고르지 않아 그 학기에 들을 수 없으면 앞 과목의 이름, 아니면 "".
+ *  앞 과목이 든 그룹에 자리가 남았으면 아직 고를 수 있고, 앞 과목을 여는지 모르면 1학년에 배웠을 수도 있어서 막지 않습니다. */
+export function barrier(model, offer, plan, rules, name, t, trail = []) {
+  if (!STRICT.has(model.byName.get(name)?.group) || LOOSE.has(name)) return "";
+  const taken = takenBefore(plan, rules, t), number = (x, n) => typeof groupOf(rules?.[x], n) === "number";
+  return model.before(name).find((p) => {
+    if (!model.byName.has(p) || trail.includes(p) || taken.has(p) || number(t, p) || alreadyTaken(model, offer, rules, p)) return false;
+    const seen = TERMS.filter((x) => order[x] < order[t] && (rules?.[x] ? number(x, p) : offer.terms(p).includes(x)));
+    const room = (x) => { if (!rules?.[x]) return true; const [used, max] = usage(plan, rules, x)[groupOf(rules[x], p)]; return used < max; };
+    return seen.length > 0 && !seen.some((x) => room(x) && !barrier(model, offer, plan, rules, p, x, [...trail, name]));
+  }) || "";
+}
+
+/** 시간표가 없는 학기에 넣을 만한 과목을, 경기·전북 편성표에서 그 학기에 많이 여는 순서로 나눕니다.
+ *  must: 모두 듣게 하는 학교가 많은 과목, usual: 그 학년에 여는 학교가 있는 과목, rare: 거의 열지 않는 과목, hard: 고급 과목 */
+export function usualSubjects(model, t) {
+  const grade = TERMS.filter((x) => x[0] === t[0]), rate = (s, x, k = 0) => s.often?.[x]?.[k] || 0, most = (s) => Math.max(...grade.map((x) => rate(s, x)));
+  const list = model.ref.subjects.filter((s) => s.type !== "공통").sort((a, b) => rate(b, t) - rate(a, t) || most(b) - most(a)), names = (f) => list.filter(f).map((s) => s.name);
+  const must = list.filter((s) => rate(s, t, 1) >= 15).sort((a, b) => rate(b, t, 1) - rate(a, t, 1)).map((s) => s.name);
+  return { must, usual: names((s) => !s.adv && most(s) && !must.includes(s.name)), rare: names((s) => !s.adv && !most(s)), hard: names((s) => s.adv) };
+}
 
 /** state: done(내 계획으로 채움) | later(3학년 과목까지 넣어 채움) | open(2학년 과목으로 채울 수 있음) | next(3학년 그룹의 과목까지 넣으면 채울 수 있음) | check(부족, 학교에 확인) */
 export function evaluate(model, target, offer, plan, rules = {}) {
@@ -493,6 +523,12 @@ export function warnings(model, plan, offer, rules = {}) {
   plan = withFixed(plan, rules);
   for (const t of TERMS) for (const n of plan[t] || []) {
     const strict = STRICT.has(model.byName.get(n)?.group);
+    // 앞 학기에 고를 수 있던 과목일 때만 고른 자리에 바로 띄웁니다(term, brief). 학교가 같은 학기에 열거나 열지 않아서 생긴 것은 아래 목록에만 적습니다.
+    // unsure: 앞 과목을 여는 학기에 그룹을 아직 넣지 않아서, 고르지 않은 것인지 알 수 없음
+    const inline = (p, text) => {
+      const seen = LOOSE.has(n) ? [] : TERMS.filter((x) => order[x] < order[t] && (rules?.[x] ? typeof groupOf(rules[x], p) === "number" : offer.terms(p).includes(x)));
+      return seen.length ? { term: t, brief: text, unsure: !seen.some((x) => rules?.[x]) } : {};
+    };
     for (const p of model.before(n)) {
       if (!strict || !model.byName.has(p)) continue;
       if (plan["1"].includes(p)) continue;
@@ -500,9 +536,9 @@ export function warnings(model, plan, offer, rules = {}) {
       if (!at && alreadyTaken(model, offer, rules, p)) {
         if (!asked.has(p)) out.push({ name: n, ask: p, text: `${josa(p, "은/는")} 2학년 시간표에 없어요. 1학년에 배우는 학교일 수 있으니 확인해 주세요.` });
         asked.add(p);
-      } else if (!at) out.push({ name: n, ask: p, text: `「${n}」 전에 보통 ${josa(p, "을/를")} 먼저 배워요. 계획에 ${josa(p, "이/가")} 없어요.` });
-      else if (order[at] > order[t]) out.push({ name: n, text: `${josa(n, "이/가")} 앞 단계인 「${p}」보다 먼저 놓여 있어요.` });
-      else if (order[at] === order[t]) out.push({ name: n, text: `${josa(n, "과/와")} 앞 단계인 ${josa(p, "이/가")} 같은 학기예요.` });
+      } else if (!at) out.push({ name: n, ask: p, ...inline(p, `${josa(p, "을/를")} 먼저 배워야 하는데 고르지 않았어요.`), text: `「${n}」 전에 보통 ${josa(p, "을/를")} 먼저 배워요. 계획에 ${josa(p, "이/가")} 없어요.` });
+      else if (order[at] > order[t]) out.push({ name: n, ...inline(p, `먼저 배울 ${josa(p, "이/가")} 더 뒤인 ${TERM_LABEL[at]}에 있어요.`), text: `${josa(n, "이/가")} 앞 단계인 「${p}」보다 먼저 놓여 있어요.` });
+      else if (order[at] === order[t]) out.push({ name: n, ...inline(p, `먼저 배울 ${josa(p, "과/와")} 같은 학기예요.`), text: `${josa(n, "과/와")} 앞 단계인 ${josa(p, "이/가")} 같은 학기예요.` });
     }
     if (t[0] === "2" && groupOf(rules?.[t], n) === null && !offer.terms(n).includes(t) && !offer.missing.includes(t === "2-1" ? 1 : 2))
       out.push({ name: n, text: `${josa(n, "은/는")} 이 학교 ${TERM_LABEL[t]} 시간표에서 보이지 않았어요.` });

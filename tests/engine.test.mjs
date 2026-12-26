@@ -432,6 +432,47 @@ test("편성표를 선택 그룹으로 바꾸고, 어느 입학 연도의 표인
   assert.deepEqual(Object.keys(E.usePlan(m, short, "2027", one)), ["1", "2-1", "3-1"]);
 });
 
+const steps = { "2-1": { n: [2], set: { 대수: "fix", 물리학: 0, 화학: 0, 생명과학: 0, 지구과학: 0 } }, "2-2": { n: [1, 1], set: { 미적분Ⅰ: "fix", "세포와 물질대사": 0, "역학과 에너지": 0, 지구시스템과학: 0, 정치: 1, 경제: 1 } }, "3-1": { n: [2], set: { "생물의 유전": 0, "전자기와 양자": 0, 행성우주과학: 0, 미적분Ⅱ: 0, 물리학: 0 } } };
+
+test("앞 학기에 고를 수 있던 앞 과목을 고르지 않으면 막고, 아직 모르는 것은 막지 않는다", () => {
+  const offer = offerOf("화명고"), wall = (picks, name, t = "3-1", rules = steps) => E.barrier(m, offer, { ...empty(), ...picks }, rules, name, t);
+  assert.equal(wall({ "2-1": ["물리학", "화학"] }, "생물의 유전"), "생명과학"); // 자리가 다 찼는데 고르지 않음
+  assert.equal(wall({ "2-1": ["물리학", "화학"] }, "세포와 물질대사", "2-2"), "생명과학");
+  assert.equal(wall({ "2-1": ["물리학"] }, "생물의 유전"), ""); // 아직 한 자리가 남음
+  assert.equal(wall({ "2-1": ["물리학", "생명과학"] }, "생물의 유전"), "");
+  assert.equal(wall({ "2-1": ["물리학", "화학"] }, "미적분Ⅱ"), ""); // 앞 과목을 모두 듣는 과목으로 배움
+  assert.equal(wall({ "2-1": ["생명과학", "화학"] }, "전자기와 양자"), ""); // 물리학을 같은 학기에 고를 수 있음
+  assert.equal(wall({ "2-1": ["물리학", "화학"] }, "경제"), ""); // 사회는 꼭 지켜야 하는 순서가 아님
+  assert.equal(wall({ "2-1": ["물리학", "화학"] }, "심화 중국어"), ""); // 중국어를 여는지 모름 (1학년에 배웠을 수도 있음)
+  assert.equal(wall({ "2-1": ["물리학", "화학"] }, "생물의 유전", "3-1", { ...steps, 1: { n: [], set: { 생명과학: "fix" } } }), ""); // 1학년에 배움
+  assert.equal(wall({}, "생물의 유전", "3-1", {}), ""); // 그룹을 아직 넣지 않음
+});
+
+test("순서가 맞지 않게 고른 과목은 고른 자리에 띄울 말을 함께 돌려준다", () => {
+  const offer = offerOf("화명고"), warn = (picks, rules = steps) => E.warnings(m, { ...empty(), ...picks }, offer, rules).filter((w) => w.brief);
+  const [w, ...rest] = warn({ "2-1": ["물리학", "화학"], "2-2": ["세포와 물질대사"] });
+  assert.deepEqual([w.name, w.term, w.ask, w.unsure, rest.length], ["세포와 물질대사", "2-2", "생명과학", false, 0]);
+  assert.match(w.brief, /「생명과학」을 먼저 배워야 하는데 고르지 않았어요/);
+  assert.deepEqual(warn({ "2-1": ["물리학", "생명과학"], "2-2": ["세포와 물질대사"] }), []);
+  // 학교가 앞 과목을 열지 않으면 학생이 바꿀 수 없으므로 고른 자리에 띄우지 않는다
+  assert.deepEqual(warn({ "2-2": ["세포와 물질대사"] }, { ...steps, "2-1": { n: [1], set: { 물리학: 0, 화학: 0 } } }), []);
+  // 앞 학기 그룹을 아직 넣지 않았으면 고르지 않은 것인지 알 수 없다
+  const some = m.schools.map((s) => E.schoolOffer(m, s)).find((o) => o.terms("생명과학").includes("2-1") && !o.missing.length);
+  assert.equal(E.warnings(m, { ...empty(), "2-2": ["세포와 물질대사"] }, some, {}).find((x) => x.brief)?.unsure, true);
+});
+
+test("3학년에 보여 줄 과목: 실제 편성표에서 많이 여는 순서이고, 빠지거나 겹치는 과목이 없다", () => {
+  for (const t of ["2-1", "2-2", "3-1", "3-2"]) {
+    const u = E.usualSubjects(m, t), all = [...u.must, ...u.usual, ...u.rare, ...u.hard];
+    assert.equal(new Set(all).size, all.length, t);
+    assert.deepEqual(all.sort(), ref.subjects.filter((s) => s.type !== "공통").map((s) => s.name).sort(), t);
+    assert.ok(ref.sampled[t] > 400, t);
+  }
+  const { must, usual, rare, hard } = E.usualSubjects(m, "3-1");
+  for (const n of ["확률과 통계", "영어 독해와 작문", "화법과 언어"]) assert.ok(must.includes(n), n);
+  assert.ok(usual.indexOf("전자기와 양자") < usual.indexOf("역학과 에너지") && rare.includes("물리학") && hard.includes("고급 물리학"));
+});
+
 test("예시로 쓰는 학교는 네 학기 편제표가 모두 있고, 추천대로 담으면 고른 대학의 권장과목이 채워진다", () => {
   const { school, dept: name, targets } = E.EXAMPLE, years = plans[school], rules = E.usePlan(m, years, Object.keys(years).at(-1), {});
   const s = m.schools.find((x) => x[3] === school), offer = E.schoolOffer(m, s), chosen = targets.map((id) => E.allTargets(ref).find((t) => t.id === id));
@@ -463,6 +504,10 @@ test("모든 학교 편성표: 저장·공유한 뒤에도 그대로이고, 추�
     assert.ok(E.TERMS.every((t) => plan[t].every((n) => typeof E.groupOf(rules[t], n) === "number")), at);
     assert.ok(!E.TERMS.flatMap((t) => plan[t]).some((n) => all.filter((x) => x === n).length > 1), at); // 이미 듣는 과목을 또 담지 않는다
     E.candidates(m, recs, offer, plan, rules);
+    // 앱이 담은 과목에 순서 경고가 붙지 않는다
+    const mine = E.TERMS.flatMap((t) => plan[t]);
+    assert.deepEqual(E.warnings(m, plan, offer, rules).filter((w) => w.brief && !w.unsure && mine.includes(w.name)), [], at);
+    assert.ok(E.TERMS.every((t) => plan[t].every((n) => !E.barrier(m, offer, plan, rules, n, t))), at);
     count++;
   }
   assert.ok(count > 800, String(count));

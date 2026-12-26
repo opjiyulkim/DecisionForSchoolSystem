@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """data/ 의 원본을 웹앱이 읽는 assets/data/*.json 으로 바꿉니다. 사용법: python3 scripts/build_data.py"""
 import csv, hashlib, json, re, unicodedata
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from plan_names import plans
@@ -132,12 +132,27 @@ universities = verified + [u for u in load("universities.json") if u["univ"] not
 # scripts/read_plans.py 가 교육청에 올라온 편성표에서 읽어 확인한 학기만 들어 있습니다. 앱에 없던 과목 이름은 extras에 둡니다.
 school_plans, extras, skipped = plans(SRC / "plans.csv", SRC / "plan_names.csv", SRC / "plan_notes.csv", subjects)
 
+# 학기마다 그 과목을 여는 학교와 모두 듣게 하는 학교의 비율(%). 시간표가 없는 3학년 그룹을 만들 때 많이 여는 과목부터 보여 줍니다.
+# 학교마다 가장 새 입학 연도의 표를 하나만 셉니다.
+sampled, opens, musts = {}, defaultdict(Counter), defaultdict(Counter)
+for t in ("2-1", "2-2", "3-1", "3-2"):
+    tables = [next((years[y]["t"][t] for y in sorted(years, reverse=True) if t in years[y]["t"]), None) for years in school_plans.values()]
+    tables = [x for x in tables if x]
+    sampled[t] = len(tables)
+    for fixed, *groups in tables:
+        musts[t].update(fixed)
+        opens[t].update({*fixed, *(i for g in groups for i in g[1:])})
+for i, s in enumerate(subjects):
+    often = {t: [round(100 * opens[t][i] / n), round(100 * musts[t][i] / n)] for t, n in sampled.items() if opens[t][i] * 100 >= n}
+    if often:
+        s["often"] = often
+
 OUT.mkdir(parents=True, exist_ok=True)
 dump = lambda n, o: (OUT / n).write_text(json.dumps(o, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 dump("schools.json", dict(year=2026, schools=schools))
 # 편성표는 과목을 번호로 적습니다. 두 파일이 같은 과목 목록에서 나왔는지 앱에서 이 표시로 견주어 봅니다.
 stamp = hashlib.md5("|".join([s["name"] for s in subjects] + extras).encode()).hexdigest()[:8]
-dump("reference.json", dict(stamp=stamp, subjects=subjects, extras=extras, departments=departments, snu=units, universities=universities))
+dump("reference.json", dict(stamp=stamp, sampled=sampled, subjects=subjects, extras=extras, departments=departments, snu=units, universities=universities))
 dump("plans.json", dict(stamp=stamp, schools=school_plans))
 if __name__ == "__main__":
     print("학교", len(schools), "| 과목", len(subjects), "| 서울대", len(units), "| 대학", len(universities))

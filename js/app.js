@@ -13,6 +13,8 @@ let ready = false; // 자료를 다 불러와 화면을 한 번 그렸는지
 let incoming = null; // 공유 링크로 받은 그룹
 let draft = null; // 선택 규칙 창에서 고치는 중인 값
 let plans = {}; // 교육청에 올라온 학교 편제표. 화면을 먼저 그린 뒤에 불러옵니다
+let loaded = Promise.resolve(); // 편제표 자료를 다 불러왔거나 불러오지 못한 때
+let demo = ""; // "예시로 둘러보기"로 연 학교. 학교를 직접 고르면 지웁니다
 let now = null; // 지금 그룹이 그 편제표와 같으면 어느 입학 연도의 것인지 (E.planNow)
 const emptyPlan = () => Object.fromEntries(E.TERMS.map((t) => [t, []]));
 const active = () => E.TERMS.filter((t) => !st.off.includes(t));
@@ -153,6 +155,7 @@ function combos() {
         const { rules, off, parked, third } = E.decodeState(savedRules()[x.s[3]] || "", model);
         Object.assign(st, { school: x.s[3], plan: emptyPlan(), auto: [], rules, off, parked });
         delete st.example;
+        demo = "";
         notice = third ? { third } : null;
         opened.clear();
       }
@@ -357,7 +360,9 @@ function board(recs) {
   const own = notice?.mine ? notice.mine.filter((n) => E.planned(st.plan).has(n)) : [];
   if (own.length) said.push(`직접 담은 ${own.map(esc).join(", ")}${E.josa(own.at(-1), "은/는").slice(-1)} 그대로 뒀어요. <button type="button" class="link" data-dropown>이 과목도 빼기</button>`);
   const kept = said.length ? `<p class="note" role="status">${said.join("<br>")}</p>` : "";
-  const sample = st.example ? `<p class="note">둘러보기용 예시예요. 그룹과 숫자는 지어낸 값이라 ${esc(offer.name)}의 실제 편제와 달라요. "그룹 고치기"로 바꿀 수 있어요.</p>` : "";
+  // 예전에 저장한 예시(x=1)의 그룹은 지어낸 값이고, 지금 예시는 실제 편제표입니다
+  const sample = st.example ? `<p class="note">둘러보기용 예시예요. 그룹과 숫자는 지어낸 값이라 ${esc(offer.name)}의 실제 편제와 달라요. "그룹 고치기"로 바꿀 수 있어요.</p>`
+    : demo === st.school ? `<p class="note">둘러보기용 예시예요. ${now ? `${esc(offer.name)}가 교육청에 낸 실제 편제표를 썼어요. ` : ""}우리 학교는 맨 위에서 고를 수 있어요.</p>` : "";
   const year1 = E.learned(st.rules).sort(byGroup), given = new Set(now ? E.learned(now.rules) : []);
   const taken = year1.length ? `<p class="must">1학년에 배우는 과목: ${year1.map((n) => (given.has(n) ? links([n]) : `${esc(n)} <button type="button" class="link" data-learned="${esc(n)}" aria-label="${esc(n)} 1학년에 배우는 과목에서 빼기">빼기</button>`)).join(", ")}</p>` : "";
   const voc = offer.kind === "특성화고" ? `<p class="note">특성화고는 전문교과 비중이 커서, 이 추천은 보통교과 중심으로만 봐 주세요.</p>` : "";
@@ -803,6 +808,19 @@ function notes() {
     <p>입력한 내용은 이 기기와 주소창에만 남고 서버로 보내지 않아요. 챗봇에 직접 붙여넣은 글만 챗봇 서버로 보내져요.</p>`;
 }
 
+/** 교육청에 공개된 실제 편제표로 만든 예시를 엽니다 */
+async function showExample(button) {
+  button.disabled = true;
+  button.textContent = "불러오는 중이에요";
+  await Promise.race([loaded, new Promise((go) => setTimeout(go, 4000))]); // 편제표 자료가 아직 오지 않았으면 잠깐 기다립니다
+  if (offer) return; // 기다리는 동안 학교를 직접 골랐으면 그대로 둡니다
+  const { school, ...career } = E.EXAMPLE, years = plans[school];
+  restore(E.encodeState({ school, ...career, rules: years ? E.usePlan(model, years, Object.keys(years).at(-1), {}) : {} }));
+  demo = school;
+  sync();
+  $("[data-fill]")?.focus({ preventScroll: true });
+}
+
 // ---------- 동작 ----------
 function toggle(name, term) {
   const had = st.plan[term].includes(name);
@@ -853,7 +871,7 @@ document.addEventListener("click", async (e) => {
   } else if ("chip" in d) { draft.sel.delete(d.chip) || draft.sel.add(d.chip); drawRule(d.f); }
   else if ("num" in d) { const [g, n] = d.num.split("|").map(Number); draft.rule.n[g] = draft.rule.n[g] === n ? null : n; drawRule(d.f); }
   else if ("kind" in d) {
-    const list = [...document.querySelectorAll(".tray [data-chip]")].map((c) => c.dataset.chip).filter((n) => model.byName.get(n).group === d.kind), all = list.every((n) => draft.sel.has(n));
+    const list = [...b.closest(".kind").querySelectorAll("[data-chip]")].map((c) => c.dataset.chip), all = list.every((n) => draft.sel.has(n)); // 아래의 관련 과목과 고급 과목은 빼고, 이 칸의 과목만
     for (const n of list) draft.sel[all ? "delete" : "add"](n);
     drawRule(d.f);
   } else if ("put" in d) { moveTo([...draft.sel], d.put); drawRule(d.put === "new" ? `n${draft.rule.n.length - 1}` : "save"); }
@@ -867,17 +885,8 @@ document.addEventListener("click", async (e) => {
   else if ("print" in d) print();
   else if ("tab" in d) { tab = d.tab; render(); }
   else if ("untarget" in d) { st.targets = st.targets.filter((x) => x !== d.untarget); notice = null; sync(); }
-  else if ("example" in d) {
-    const s = E.searchSchools(model, "가락고")[0];
-    const rule = (fix, ...groups) => ({ n: groups.map((g) => g[0]), set: Object.fromEntries([...fix.map((x) => [x, "fix"]), ...groups.flatMap((g, i) => g.slice(1).map((x) => [x, i]))]) });
-    restore(E.encodeState({ school: s[3], dept: "기계공학과", targets: ["서울대:공과대학 기계공학부", "부산대:기계공학부"], example: true, rules: {
-      "2-1": rule(["문학", "영어Ⅰ", "대수"], [3, "물리학", "화학", "생명과학", "지구과학"], [1, "세계시민과 지리", "윤리와 사상", "법과 사회", "정치"]),
-      "2-2": rule(["독서와 작문", "영어Ⅱ"], [2, "미적분Ⅰ", "기하", "심화 영어"], [2, "역학과 에너지", "물질과 에너지", "행성우주과학", "생물의 유전"], [1, "사회와 문화", "세계사", "현대사회와 윤리"]),
-      "3-1": rule(["화법과 언어"], [1, "미적분Ⅱ", "확률과 통계", "인공지능 수학"], [2, "전자기와 양자", "화학 반응의 세계", "세포와 물질대사", "지구시스템과학"]),
-      "3-2": rule([], [1, "경제 수학", "수학과제 탐구", "실용 통계"], [1, "기후변화와 환경생태", "융합과학 탐구", "과학의 역사와 문화"]),
-    } }));
-    sync();
-  } else if ("copy" in d) {
+  else if ("example" in d) showExample(b);
+  else if ("copy" in d) {
     try { await navigator.clipboard.writeText(location.href); b.textContent = "복사했어요"; } catch { b.textContent = "주소창의 주소를 복사해 주세요"; }
   }
 });
@@ -923,7 +932,7 @@ async function start() {
   $("#bot").href = BOT;
   if (shared()) receive(shared());
   // 과목 번호가 다른 옛 자료가 남아 있으면 쓰지 않습니다. 이 파일이 없어도 나머지 기능은 그대로입니다
-  get(`plans.json?${ref.stamp}`).then((p) => { if (p.stamp === ref.stamp) arrive(p.schools); }).catch(() => { /* 편제표 없이 씁니다 */ });
+  loaded = get(`plans.json?${ref.stamp}`).then((p) => { if (p.stamp === ref.stamp) arrive(p.schools); }).catch(() => { /* 편제표 없이 씁니다 */ });
   addEventListener("hashchange", () => { if (shared()) receive(shared()); else if (location.hash.slice(1) !== E.encodeState(st)) restore(location.hash.slice(1)); });
 }
 

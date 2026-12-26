@@ -432,6 +432,15 @@ test("편성표를 선택 그룹으로 바꾸고, 어느 입학 연도의 표인
   assert.deepEqual(Object.keys(E.usePlan(m, short, "2027", one)), ["1", "2-1", "3-1"]);
 });
 
+test("예시로 쓰는 학교는 네 학기 편제표가 모두 있고, 추천대로 담으면 고른 대학의 권장과목이 채워진다", () => {
+  const { school, dept: name, targets } = E.EXAMPLE, years = plans[school], rules = E.usePlan(m, years, Object.keys(years).at(-1), {});
+  const s = m.schools.find((x) => x[3] === school), offer = E.schoolOffer(m, s), chosen = targets.map((id) => E.allTargets(ref).find((t) => t.id === id));
+  assert.equal(s[0], "향남고등학교");
+  assert.deepEqual(["2-1", "2-2", "3-1", "3-2"].filter((t) => !rules[t]), []);
+  const plan = E.autoFill(m, E.recommend(m, { offer, dept: dept(name), targets: chosen, rules }), offer, empty(), rules);
+  for (const t of chosen) for (const r of E.evaluate(m, t, offer, E.withFixed(plan, rules), rules)) assert.ok(["done", "later"].includes(r.state), `${t.name} ${r.label} ${r.state}`);
+});
+
 test("모든 학교 편성표: 저장·공유한 뒤에도 그대로이고, 추천이 정한 수를 넘지 않는다", () => {
   assert.equal(planFile.stamp, ref.stamp); // 과목 번호가 같은 목록에서 나왔는지
   const school = new Map(m.schools.map((s) => [s[3], s])), d = dept("기계공학과");

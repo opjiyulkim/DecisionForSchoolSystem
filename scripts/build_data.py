@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """data/ 의 원본을 웹앱이 읽는 assets/data/*.json 으로 바꿉니다. 사용법: python3 scripts/build_data.py"""
-import csv, json, re, unicodedata
+import csv, hashlib, json, re, unicodedata
 from collections import Counter
 from pathlib import Path
 
+from plan_names import plans
 from univ_requirements import areas, related, requirements
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -127,10 +128,18 @@ for u in units:
 covered = {u["univ"] for u in verified}
 universities = verified + [u for u in load("universities.json") if u["univ"] not in covered]
 
+# ---------- 학교 편성표 ----------
+# scripts/read_plans.py 가 교육청에 올라온 편성표에서 읽어 확인한 학기만 들어 있습니다. 앱에 없던 과목 이름은 extras에 둡니다.
+school_plans, extras, skipped = plans(SRC / "plans.csv", SRC / "plan_names.csv", SRC / "plan_notes.csv", subjects)
+
 OUT.mkdir(parents=True, exist_ok=True)
 dump = lambda n, o: (OUT / n).write_text(json.dumps(o, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 dump("schools.json", dict(year=2026, schools=schools))
-dump("reference.json", dict(subjects=subjects, departments=departments, snu=units, universities=universities))
+# 편성표는 과목을 번호로 적습니다. 두 파일이 같은 과목 목록에서 나왔는지 앱에서 이 표시로 견주어 봅니다.
+stamp = hashlib.md5("|".join([s["name"] for s in subjects] + extras).encode()).hexdigest()[:8]
+dump("reference.json", dict(stamp=stamp, subjects=subjects, extras=extras, departments=departments, snu=units, universities=universities))
+dump("plans.json", dict(stamp=stamp, schools=school_plans))
 if __name__ == "__main__":
     print("학교", len(schools), "| 과목", len(subjects), "| 서울대", len(units), "| 대학", len(universities))
+    print("편성표가 있는 학교", len(school_plans), "| 그 밖의 과목", len(extras), "| 앱에 담지 못한 학기", dict(skipped))
     print("기타 상위:", unknown.most_common(60))

@@ -1,0 +1,178 @@
+"""편성표(data/plans.csv)에 적힌 과목 이름을 앱의 과목 이름으로 맞추고 웹앱 자료로 바꿉니다. (build_data.py 에서 사용)
+
+띄어쓰기, 가운뎃점, Ⅰ과 1의 차이는 여기서 맞추고, 오타와 잘린 이름은 data/plan_names.csv 에 적어 둡니다.
+앱에 없는 과목(학교가 만든 과목 등)은 버리지 않고 "그 밖의 과목"으로 남깁니다."""
+import csv, re, unicodedata
+from collections import Counter, defaultdict
+
+DOTS = r"[\s·・ㆍᆞ‧∙•․･⋅ž.,'’`]"
+NOTE = re.compile(r"[(（](?:고시\s*외|타\s*시도|이음온학교|실습|[Pp])[^()（）]*[)）]|집중이수\s*:|\*\s*학교 특색 증배 과목\s*:")
+AREA = re.compile(r"\[(?:국영수|국어|수학|영어|사회|과학|체육|예술|예술체육|생활·교양|교양|특수)\]")
+ROMAN = {"1": "I", "2": "II", "3": "III", "4": "IV", "5": "V", "6": "VI"}
+key = lambda s: re.sub(r"(?<=[^\dA-Z])([1-6])$", lambda m: ROMAN[m[1]], unicodedata.normalize("NFKC", re.sub(DOTS, "", s)).upper())
+
+
+class Names:
+    def __init__(self, known, fixes):
+        self.known = {key(n): n for n in known}
+        with open(fixes, encoding="utf-8", newline="") as f:
+            self.fix = {key(a): [x for x in b.split("|") if x] for a, b in list(csv.reader(f))[1:]}
+        self.count, self.raw = Counter(), defaultdict(Counter)
+        self.common, self.cut = [], {}
+
+    def same(self, text):
+        """앱에 있는 과목이면 그 이름"""
+        k = key(text)
+        return self.known.get(k) or self.known.get(re.sub(r"\([^()]*\)$", "", k))
+
+    def tidy(self, text):
+        """설명을 떼고 나눈 이름들. '중국 문화 [체육] 스포츠 경기 체력' → 두 과목"""
+        out = []
+        for part in AREA.split(NOTE.sub("", text)):
+            if key(part) in self.fix:
+                out.append(part)
+                continue
+            part = re.sub(r"^[^가-힣A-Za-z\d(]+|[^가-힣A-Za-z\dⅠ-Ⅻ)]+$", "", re.sub(r"^\s*[\[(（]([^\[\]()（）]*)[\])）]\s*$", r"\1", part))
+            if re.search(r"[가-힣A-Za-z]", part) and not part.startswith("(특)"):
+                out.append(part)
+        return out
+
+    def join(self, names):
+        """쉼표가 잘못 들어가 둘로 나뉜 이름을 잇습니다. '화학', '반응의 세계' → '화학 반응의 세계'"""
+        out = []
+        for n in names:
+            if out and not self.same(n) and self.same(f"{out[-1]} {n}"):
+                out[-1] = f"{out[-1]} {n}"
+            else:
+                out.append(n)
+        return out
+
+    def learn(self, names):
+        """앱에 없는 이름이 얼마나 자주 나오는지 셉니다. 여러 번 나온 이름만 붙은 이름을 나누는 데 씁니다."""
+        for text in self.join(names):
+            for n in self.tidy(text):
+                for x in self.fix.get(key(n), [n]):
+                    if not self.same(x):
+                        self.count[key(x)] += 1
+                        self.raw[key(x)][x] += 1
+
+    def ready(self):
+        self.common = sorted(self.known, key=len, reverse=True)
+        for k in sorted((k for k, c in self.count.items() if c >= 4 and len(k) > 2), key=len):
+            if not self.split(k):  # 두 과목이 붙은 이름은 여러 번 나와도 과목 이름이 아닙니다
+                self.common = sorted([*self.common, k], key=len, reverse=True)
+
+    def show(self, k):
+        """같은 과목을 여러 가지로 적었으면 가장 많이 쓴 이름. 끝의 숫자는 "심화 영어 회화Ⅰ"처럼 붙입니다"""
+        if k in self.known:
+            return self.known[k]
+        name = re.sub(r"[‧∙•․･⋅ᆞㆍ・]", "·", min(self.raw[k].items(), key=lambda x: (-x[1], x[0]))[0])
+        return re.sub(r"(?<=[가-힣]) ?(III|II|I|[Ⅰ-Ⅲ])$", lambda m: {"I": "Ⅰ", "II": "Ⅱ", "III": "Ⅲ"}.get(m[1], m[1]), name)
+
+    def split(self, k):
+        """아는 이름이 빈칸 없이 이어 붙은 글. 끝까지 나뉘지 않으면 None"""
+        if not k:
+            return []
+        for c in self.common:
+            if k.startswith(c) and (rest := self.split(k[len(c):])) is not None:
+                return [c, *rest]
+        return None
+
+    def read(self, names):
+        """한 묶음의 이름들 → 앱에서 쓰는 이름들"""
+        out = []
+        for text in self.join(names):
+            for n in self.tidy(text):
+                for x in self.fix.get(key(n), [n]):
+                    k = key(x)
+                    if self.same(x):
+                        out.append(self.same(x))
+                    elif k not in self.common and len(cut := self.split(k) or []) > 1:
+                        self.cut[x] = [self.show(c) for c in cut]
+                        out += self.cut[x]
+                    else:
+                        out.append(self.show(k))
+        return list(dict.fromkeys(out))
+
+
+MAX_GROUPS = 8  # 앱에서 한 학기에 만들 수 있는 그룹 수 (js/engine.js 와 같게)
+
+
+def plans(path, fixes, notes, subjects):
+    """{학교 코드: {입학 연도: {"f": 원본 파일 번호, "t": {학기: [[모두 듣는 과목], [고르는 수, 과목, …], …]}, "swap": [[번갈아 듣는 두 과목], …], "many": 1, "note": 조건}}} 과
+    앱에 없던 과목 이름을 돌려줍니다. 과목은 번호로 적습니다. 학기 "1"은 1학년에 다 같이 배우는 과목이고, many는 학과마다 표가 다른 학교,
+    note는 학교가 표 옆에 적은 고르는 조건입니다."""
+    names, order = Names([s["name"] for s in subjects], fixes), {s["name"]: i for i, s in enumerate(subjects)}
+    shared = {s["name"] for s in subjects if s["type"] == "공통"}
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.reader(f))[1:]
+    with open(notes, encoding="utf-8", newline="") as f:
+        note = {r[0]: r[3] for r in list(csv.reader(f))[1:]}
+
+    def fixed(text):
+        for n in filter(None, text.split("|")):
+            m = re.fullmatch(r"(.+?)[(（](.+)[)）]", n)  # "정보(한문)", "음악↔미술": 학기마다 번갈아 듣는 두 과목
+            yield [m[1], m[2]] if m and names.same(m[1]) and names.same(m[2]) else [p for p in re.split(r"[↔/／]", n) if p.strip()]
+
+    groups = lambda text: [(int(n), re.split(r"[|↔]", l)) for n, l in (g.split(":", 1) for g in text.split(";") if g)]
+    tables = defaultdict(dict)
+    many = set()  # 학과나 과정마다 표가 따로 있는 학교. 보통과(일반계) 표만 들어 있습니다
+    for _, _, code, year, sem, fix, pick, _, source, mixed in rows:
+        if mixed:
+            many.add(code)
+        tables[code, year, source][sem] = (list(fixed(fix)), groups(pick))
+        for x in [*tables[code, year, source][sem][0], *(g for _, g in tables[code, year, source][sem][1])]:
+            names.learn(x)
+    names.ready()
+
+    out, why = defaultdict(dict), Counter()
+    for (code, year, source), table in tables.items():
+        terms, swap, past = {}, [], []
+        have = {n for fix, picks in table.values() for x in [*fix, *(g for _, g in picks)] for n in names.read(x)}
+        # 번호가 빠진 이름은 짝이 같은 표에 있을 때만 채웁니다. "미적분"과 미적분Ⅱ가 따로 있으면 앞의 것은 미적분Ⅰ입니다
+        lost = {n: n + b for n in have for a, b in ("ⅠⅡ", "ⅡⅠ", "12", "21") if n not in order and n + a in have and n + b in order and n + b not in have}
+        read = lambda x: [lost.get(n, n) for n in names.read(x)]
+        for grade in "123":
+            pair = {s: [read(x) for x in table[s][0]] for s in (f"{grade}-1", f"{grade}-2") if s in table}
+            for at, sem in enumerate(pair):
+                fix, picks = [], [(n, read(g)) for n, g in table[sem][1]]
+                for x in pair[sem]:
+                    both = len(x) == 2 and len(pair) == 2 and next((a for a in pair[f"{grade}-1"] if set(a) == set(x)), None)
+                    if both and any(set(b) == set(x) for b in pair[f"{grade}-2"]):  # 반마다 순서만 다르므로 한 학기에 하나씩 넣습니다
+                        fix.append(both[at])
+                        if at == 0 and grade != "1":
+                            swap.append(both)
+                    elif len(x) > 1:  # 한 학기에만 "음악/미술"처럼 적힌 과목은 둘 중 하나만 듣습니다
+                        if grade != "1" or picks:
+                            picks.append((1, x))
+                    else:
+                        fix += x
+                for n, g in [p for p in picks if p[0] == len(p[1])]:
+                    fix += g
+                picks = [p for p in picks if p[0] != len(p[1])]
+                fix = [n for n in dict.fromkeys(fix) if grade != "1" or n not in shared]
+                if grade == "1" and not picks:
+                    past += [n for n in fix if n in order]
+                    continue
+                every = fix + [x for _, g in picks for x in g]
+                bad = "과목이 모자란 그룹" if any(n > len(g) for n, g in picks) else f"그룹이 {MAX_GROUPS}개를 넘음" if len(picks) > MAX_GROUPS else "한 과목이 두 그룹에 있음" if len(every) != len(set(every)) else ""
+                if bad:
+                    why[bad] += 1
+                else:
+                    terms[sem] = [fix, *([n, *g] for n, g in picks)]
+        if any(s[0] != "1" for s in terms):
+            if past:
+                terms = {"1": [list(dict.fromkeys(past))], **terms}
+            out[code][year] = dict(f=source, t=terms, **({"swap": swap} if swap else {}), **({"many": 1} if code in many else {}), **({"note": note[source]} if source in note else {}))
+        else:
+            why["남은 학기가 없음"] += 1
+    used = Counter(x for y in out.values() for p in y.values() for t in p["t"].values() for g in t for x in g if isinstance(x, str) and x not in order)
+    extras = sorted(used, key=lambda n: (-used[n], n))
+    order.update({n: len(subjects) + i for i, n in enumerate(extras)})
+    number = lambda x: order[x] if isinstance(x, str) else [number(y) for y in x] if isinstance(x, list) else x
+    for years in out.values():
+        for p in years.values():
+            p["t"] = {s: [[order[x] if isinstance(x, str) else x for x in g] for g in t] for s, t in p["t"].items()}
+            if "swap" in p:
+                p["swap"] = number(p["swap"])
+    return out, extras, why

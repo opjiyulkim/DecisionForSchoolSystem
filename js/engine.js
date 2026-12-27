@@ -44,6 +44,16 @@ const AREA = {
 
 const norm = (s) => s.normalize("NFKC").replace(/\s/g, "").toLowerCase();
 
+const SHORT = [["여자상업고등학교", "여상"], ["여자고등학교", "여고"], ["외국어고등학교", "외고"], ["과학고등학교", "과고"], ["예술고등학교", "예고"],
+  ["체육고등학교", "체고"], ["공업고등학교", "공고"], ["상업고등학교", "상고"], ["농업고등학교", "농고"], ["고등학교", "고"]];
+/** 학교를 줄여 부르는 이름들. 효성여자고등학교 → 효성여고, 이화여자외국어고등학교 → 이화외고, 건국대학교사범대학부속고등학교 → 건대부고 */
+export function nicknames(name) {
+  const [long, short] = SHORT.find(([x]) => name.endsWith(x)) || ["", ""], base = name.slice(0, name.length - long.length) + short;
+  if (!base.includes("대학교")) return [...new Set([base, base.replace("여자", "여"), base.replace("여자", "")])];
+  const uni = base.replace("한국외국어", "외").replace(/부속|부설/, "부");
+  return [uni.replace("대학교사범대학", "대사대"), uni.replace("대학교사범대학", "사대"), uni.replace(/^(.).*?대학교(사범대학)?/, "$1대")].map((x) => x.replace("대학교", "대"));
+}
+
 export function createModel(ref, schoolData) {
   const all = [...ref.subjects, ...(ref.extras || []).map((name) => ({ name, group: OTHER, type: "", extra: true }))];
   const byName = new Map(all.map((s) => [s.name, s])), rank = new Map(all.map((s, i) => [s.name, i]));
@@ -66,7 +76,7 @@ export function createModel(ref, schoolData) {
     codes: new Map([...all].reverse().map((s) => [subjectCode(s.name), s.name])), // 부호가 겹치면 안내서에 있는 과목이 먼저
     before: (n) => before.get(n) || [],
     after: (n) => after.get(n) || [],
-    keys: schoolData.schools.map((s) => norm(s[0] + s[1])),
+    keys: schoolData.schools.map((s) => [norm(s[0]), norm(s[0] + s[1]), ...nicknames(s[0]).map(norm)]), // 정식 이름, 지역을 붙인 이름, 줄인 이름들
   };
 }
 
@@ -163,9 +173,10 @@ export function searchSchools(model, query, limit = 20) {
   const first = words.join("");
   const hits = [];
   model.schools.forEach((s, i) => {
-    if (!words.every((w) => model.keys[i].includes(w))) return;
-    const name = norm(s[0]);
-    const rank = name === first || name === first + "등학교" || name === first + "고등학교" ? 0 : name.startsWith(first) ? 1 : 2;
+    const [name, , ...short] = model.keys[i];
+    if (!words.every((w) => model.keys[i].some((k) => k.includes(w)))) return;
+    // 정식 이름이 맞는 학교를 줄인 이름이 맞는 학교보다 앞에 둡니다
+    const rank = [[first, first + "등학교", first + "고등학교"].includes(name), short.includes(first), name.startsWith(first), short.some((x) => x.startsWith(first)), true].indexOf(true);
     hits.push([rank, i]);
   });
   hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);

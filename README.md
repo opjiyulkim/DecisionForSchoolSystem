@@ -21,6 +21,32 @@ npm test                      # 추천 로직 검사 (Node 20 이상, 설치할 
 
 디자인(`css/style.css`)을 고치면 `index.html`의 `?v=` 값도 바꾸세요. 예전 디자인 파일이 새 화면과 섞여 깨져 보이는 일을 막습니다.
 
+## 시도별 자료
+
+2학년 과목은 모든 시도가 같은 곳에서 왔습니다. 나이스 교육정보 개방 포털의 [고등학교시간표](https://open.neis.go.kr/portal/data/service/selectServicePage.do?infId=OPEN18620200826103326268120&infSeq=1)(이용허락범위 제한 없음)이고, 전국 2,378곳의 2026학년도 1학기와 2학기가 모두 있습니다. 전남광주통합특별시교육청은 나이스가 나누는 대로 광주와 전남을 따로 셉니다.
+
+3년 편제표("택 N"과 3학년 과목)는 시도교육청이 따로 올립니다. 앱에는 경기와 전북만 들어 있고, 다른 시도는 이용자가 학교 편제표를 보고 선택 그룹을 넣습니다. 아래는 2026년 12월에 찾아본 결과이며, 넣지 않은 시도는 파일 내용까지 확인하지 않은 곳이 많습니다.
+
+| 시도 | 2학년 시간표 | 앱에 넣은 편제표 | 편제표가 올라오는 곳 |
+|---|---|---|---|
+| 서울 | 317곳 | 없음 | [서울고교학점제지원센터](https://seoulhsc.sen.go.kr/fus/MI000000000000000062/hscredit/highSchool.do), PDF |
+| 부산 | 141곳 | 없음 | [부산 고교학점제](https://home.pen.go.kr/hscredit/ad/hs/currList.do?mi=17418), 웹 표 103곳 |
+| 대구 | 96곳 | 없음 | [대구 고교학점제](https://www.dge.go.kr/hakjeom/ec/view/selectSchlList.do?mi=10510), PDF 75곳 |
+| 인천 | 128곳 | 없음 | [인천 고등학교 교육과정](https://ice-curriculum.kr/hs/school/curriculum/list), 엑셀 89곳 |
+| 광주 | 68곳 | 없음 | [교육과정 편성표 게시판](https://cic.jge.go.kr/xboard/board.php?tbnum=55), 대부분 PDF 67곳 |
+| 대전 | 62곳 | 없음 | 교육청이 모아 둔 목록을 찾지 못함. 학교 홈페이지마다 PDF나 한글 파일 |
+| 울산 | 56곳 | 없음 | [학교가 올리는 게시판](https://use.go.kr/user/bbs/BD_selectBbsList.do?q_bbsSn=1659), 50여 곳 |
+| 세종 | 22곳 | 없음 | 교육청 게시판이 비어 있음. 학교 홈페이지마다 올림 |
+| 경기 | 494곳 | **381곳** | [경기고교학점제 지원센터](https://more.goe.go.kr/hagjeomje/subList/30300002494), PDF |
+| 강원 | 116곳 | 없음 | [강원 고교학점제지원센터](https://hscredit.gwe.go.kr/board/list.do?bbsId=eduSchool), 2025년 입학생 28곳만 |
+| 충북 | 82곳 | 없음 | [충북교육청](https://www.cbe.go.kr/cutis/ad/func/edcCrse/edcCrseMngList.do?edcCrseOperSe=5&mi=10115), 엑셀 82곳 |
+| 충남 | 118곳 | 없음 | [학교교육과정 운영계획서](https://www.cne.go.kr/boardCnts/list.do?boardID=363&m=030403&s=help), 약 115곳. 편성표가 문서 안에 들어 있음 |
+| 전북 | 131곳 | **85곳** | [전북 고교학점제 지원시스템](https://www.jbecredit.kr/school/curriculum/list), 엑셀 |
+| 전남 | 143곳 | 없음 | [전남 고교학점제](https://hscredit.jne.go.kr/)에서 학교별 목록을 찾지 못함 |
+| 경북 | 182곳 | 없음 | [경북 고교학점제지원센터](https://curri.gyo6.net)의 교육과정 편성표 게시판 |
+| 경남 | 192곳 | 없음 | [경남 고교학점제](https://www.gne.go.kr/h-creditsystem/education/schul/BD_selectSchulBbsMap.do), 191곳 |
+| 제주 | 30곳 | 없음 | 교육청이 모아 둔 목록을 찾지 못함. 학교 홈페이지마다 올림 |
+
 ## 자료 바꾸기
 
 `data/`의 원본을 고친 뒤 `python3 scripts/build_data.py`를 실행하면 `assets/data/`가 다시 만들어집니다.

@@ -60,15 +60,31 @@ def clean(raw):
     return None, None if (not n or JUNK.search(n)) else re.sub(r"^\*\s*", "", n)
 
 
+# "물리학선", "대수선택1", "정치가"처럼 과목 뒤에 선택·분반 표시를 붙여 적는 학교가 있습니다.
+LABEL = re.compile(r"선택?[A-Z]?\d*|(기초|정외?|탐구?)?[가나다라마바](-\d)?|제2외|탐구|[과사예]\d|[홀짝]수반|([월화수목금]\d+)+")
+
+
+def labeled(raws):
+    """선택·분반 표시를 떼면 과목이 되는 이름 -> 과목 번호. 진짜 이름을 자르지 않도록, 한 학교에서 두 교과의 세 과목 이상에 붙었을 때만 읽습니다."""
+    got = {}
+    for raw in raws:
+        i, other = clean(raw)
+        k = key(other) if i is None and other else ""
+        c = next((c for c in LONGEST if k.startswith(c) and LABEL.fullmatch(k[len(c):])), None)
+        if c:
+            got[raw] = SID[c]
+    return got if len(set(got.values())) >= 3 and len({subjects[i]["group"] for i in got.values()}) >= 2 else {}
+
+
 schools, unknown = [], Counter()
 with open(SRC / "neis_2026_grade2.csv", encoding="utf-8-sig", newline="") as f:
     rows = list(csv.reader(f))[1:]
 for office, name, code, _, kind, found, addr, s1, s2 in rows:
-    sems, etc = [], []
+    sems, etc, marked = [], [], labeled([*s1.split("|"), *s2.split("|")])
     for s in (s1, s2):
         ids, others = set(), []
         for raw in s.split("|"):
-            i, o = clean(raw)
+            i, o = (marked[raw], None) if raw in marked else clean(raw)
             if i is not None:
                 ids.add(i)
             elif o and o not in others:

@@ -611,3 +611,24 @@ test("모든 학교 편성표: 저장·공유한 뒤에도 그대로이고, 추�
   }
   assert.ok(count > 800, String(count));
 });
+
+test("모든 학교에 두 학기 시간표가 있고, 과목 뒤에 붙은 분반 표시를 떼고 읽는다", () => {
+  // 광주·전남은 통합 전 학교 코드로 남은 1학기까지 이어야 한다
+  assert.deepEqual(m.schools.map((s) => E.schoolOffer(m, s)).filter((o) => o.missing.length).map((o) => o.name), []);
+  const at = (q, t, ...names) => { const o = offerOf(q); for (const n of names) assert.ok(o.terms(n).includes(t), `${o.name} ${t} ${n}`); return o; };
+  at("고려고", "2-1", "문학", "대수", "물리학", "생명과학"); at("순천고", "2-1", "화학", "지구과학", "세계사"); at("녹동고", "2-1", "대수");
+  // "물리학선", "대수선택1", "정치가", "물질과 에너지월12수3금2"
+  at("강원고", "2-1", "물리학", "화학", "생명과학"); at("효성여자고", "2-1", "대수", "미적분Ⅰ", "영어Ⅰ"); at("신철원고", "2-2", "정치", "기하"); at("청원여자고", "2-2", "물질과 에너지");
+  // 진짜로 다른 과목은 자르지 않는다
+  assert.ok(offerOf("경북과학고등").etc.includes("화학 과제연구") && offerOf("울산외국어고").etc.includes("심화 영어Ⅱ"));
+});
+
+test("한 학기 시간표가 없는 학교에서는 그 학기를 모른다고 보고 넘겨짚지 않는다", () => {
+  const s = [...E.searchSchools(m, "강진고")[0]]; s[4] = []; s[6] = []; // 지금은 그런 학교가 없어서 1학기를 비워 본다
+  const full = offerOf("강진고"), offer = E.schoolOffer(m, s), unseen = (o) => E.warnings(m, { ...empty(), "2-1": ["물리학"] }, o, {}).some((w) => w.text.includes("시간표에서 보이지 않았어요"));
+  assert.deepEqual([full.missing, offer.missing], [[], [1]]);
+  // 「미적분Ⅰ」이 2학기에 열려도 「대수」를 1학년에 배웠다고 보지 않고, 1학기에 담은 과목이 시간표에 없다고 경고하지 않는다
+  assert.ok(offer.has("미적분Ⅰ") && !offer.has("대수") && !E.likelyTaken(m, offer, "대수") && E.likelyTaken(m, { ...offer, missing: [] }, "대수"));
+  assert.deepEqual([unseen(full), unseen(offer)], [true, false]);
+  assert.ok(!/undefined|null/.test(E.askText(m, { offer, dept: null, plan: empty(), rules: {}, terms: ["2-1", "2-2", "3-1"] })));
+});

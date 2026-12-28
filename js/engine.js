@@ -31,7 +31,7 @@ const EDGES = [
 export const COMMON = ["공통국어", "공통수학", "공통영어", "통합사회", "한국사", "통합과학"];
 // 앞 단계를 건너뛰면 실제로 따라가기 어려운 교과. 추천할 때 앞 과목을 함께 끌어옵니다.
 const STRICT = new Set(["수학", "과학", "제2외국어/한문"]);
-// 그 가운데 앞 과목 없이 여는 학교도 있어 막지는 않는 과목. 학교 편제표에서 나머지는 95% 넘게(고급 미적분은 90%) 앞 과목을 먼저 엽니다. 열 수 있는 과목을 모두 적는 부산은 빼고 셉니다
+// 그 가운데 앞 과목 없이 여는 학교도 있어 막지는 않는 과목. 학교 편제표에서 나머지는 95% 넘게(고급 미적분은 91%) 앞 과목을 먼저 엽니다. 열 수 있는 과목을 모두 적는 부산은 빼고 셉니다
 const LOOSE = new Set(["경제 수학", "인공지능 수학", "실용 통계", "한문 고전 읽기"]);
 
 export const SCIENCE_CAREER = ["역학과 에너지", "전자기와 양자", "물질과 에너지", "화학 반응의 세계", "세포와 물질대사", "생물의 유전", "지구시스템과학", "행성우주과학"];
@@ -186,9 +186,10 @@ export function searchSchools(model, query, limit = 20) {
 /** off: 꺼 둔 학기. terms는 시간표에 있는 학기, open은 그 가운데 계획에 넣는 학기입니다 */
 export function schoolOffer(model, school, off = []) {
   const names = (ids) => new Set(ids.map((i) => model.ref.subjects[i].name));
-  const s1 = names(school[4]), s2 = names(school[5]), terms = (n) => [s1.has(n) ? "2-1" : null, s2.has(n) ? "2-2" : null].filter(Boolean);
+  const s1 = names(school[4]), s2 = names(school[5]), first = names(school[8] || []), terms = (n) => [s1.has(n) ? "2-1" : null, s2.has(n) ? "2-2" : null].filter(Boolean);
   return {
     name: school[0], region: school[1], kind: school[2], code: school[3], s1, s2,
+    first, // 올해 1학년의 모든 반이 배우는 과목
     etc: [...new Set([...school[6], ...school[7]])],
     missing: [!s1.size && !school[6].length ? 1 : 0, !s2.size && !school[7].length ? 2 : 0].filter(Boolean),
     terms, open: (n) => terms(n).filter((t) => !off.includes(t)),
@@ -253,13 +254,13 @@ export const termsOf = (offer, rules, name) =>
   TERMS.filter((t) => (rules?.[t] ? groupOf(rules[t], name) !== null : offer.open(name).includes(t)));
 
 /** 그 과목을 여는 다른 학기. 2학년 시간표와 선택 그룹을 함께 봅니다. 같은 과목을 두 학기에 여는 학교는 드뭅니다
- *  (네 학기가 다 있는 편제표에서 2학년 과목을 3학년에 또 여는 비율 1.4%, 3학년 1학기 과목을 2학기에 또 여는 비율 12%. 부산은 빼고 셈) */
+ *  (네 학기가 다 있는 편제표에서 2학년 과목을 3학년에 또 여는 비율 1.5%, 3학년 1학기 과목을 2학기에 또 여는 비율 14%. 부산은 빼고 셈) */
 export const elsewhere = (offer, rules, name, t) =>
   TERMS.filter((x) => x !== t && (groupOf(rules?.[x], name) !== null || offer.terms(name).includes(x)));
 
 /** 그 학기보다 앞에서 배우는 과목: 1학년에 배웠다고 표시한 것, 모두 듣는 과목, 담은 과목 */
-export function takenBefore(plan, rules, t) {
-  const full = withFixed(plan, rules);
+export function takenBefore(plan, rules, t, offer) {
+  const full = withFixed(plan, rules, offer);
   return new Set(["1", ...TERMS].filter((x) => order[x] < order[t]).flatMap((x) => full[x]));
 }
 
@@ -267,7 +268,7 @@ export function takenBefore(plan, rules, t) {
  *  앞 과목이 든 그룹에 자리가 남았으면 아직 고를 수 있고, 앞 과목을 여는지 모르면 1학년에 배웠을 수도 있어서 막지 않습니다. */
 export function barrier(model, offer, plan, rules, name, t, trail = []) {
   if (!STRICT.has(model.byName.get(name)?.group) || LOOSE.has(name)) return "";
-  const taken = takenBefore(plan, rules, t), number = (x, n) => typeof groupOf(rules?.[x], n) === "number";
+  const taken = takenBefore(plan, rules, t, offer), number = (x, n) => typeof groupOf(rules?.[x], n) === "number";
   return model.before(name).find((p) => {
     if (!model.byName.has(p) || trail.includes(p) || taken.has(p) || groupOf(rules?.[t], p) !== null || alreadyTaken(model, offer, rules, p)) return false; // 같은 학기에 듣는 것은 막지 않습니다
     const seen = TERMS.filter((x) => order[x] < order[t] && (rules?.[x] ? number(x, p) : offer.terms(p).includes(x)));
@@ -345,8 +346,9 @@ function votesFor(model, dept) {
   return cache.get(dept.name);
 }
 
-/** likelyTaken이라도 학생이 학기 그룹에 직접 넣은 과목은 그 학기에 배우는 것으로 봅니다. */
-const alreadyTaken = (model, offer, rules, name) => likelyTaken(model, offer, name) && !TERMS.some((t) => groupOf(rules?.[t], name) !== null);
+/** 올해 1학년이 배우는 과목이나 likelyTaken이라도, 학생이 학기 그룹에 직접 넣은 과목은 그 학기에 배우는 것으로 봅니다. */
+const inRules = (rules, name) => TERMS.some((t) => groupOf(rules?.[t], name) !== null);
+const alreadyTaken = (model, offer, rules, name) => (offer.first.has(name) || likelyTaken(model, offer, name)) && !inRules(rules, name);
 
 export function recommend(model, { offer, dept, targets = [], rules = {} }) {
   const map = new Map();
@@ -423,8 +425,9 @@ const placeOf = (plan, name) => TERMS.find((t) => (plan[t] || []).includes(name)
 export const MAX_GROUPS = 8;
 export const groupOf = (rule, name) => rule?.set[name] ?? null; // null: 어느 그룹에도 넣지 않은 과목
 export const fixedIn = (rules, t) => Object.entries(rules?.[t]?.set || {}).filter((e) => e[1] === "fix").map((e) => e[0]);
-/** 1학년에 이미 배웠다고 표시한 과목. rules["1"]에 "모두 듣는 과목"처럼 저장합니다. */
-export const learned = (rules) => fixedIn(rules, "1");
+/** 1학년에 이미 배웠다고 표시한 과목. rules["1"]에 "모두 듣는 과목"처럼 저장합니다.
+ *  offer를 주면 올해 1학년의 모든 반이 배우는 과목도 더합니다. 이것은 자료에서 오므로 저장하지 않습니다. */
+export const learned = (rules, offer) => [...new Set([...fixedIn(rules, "1"), ...[...(offer?.first || [])].filter((n) => !inRules(rules, n))])];
 export const members = (rule, g) => Object.keys(rule.set).filter((n) => rule.set[n] === g);
 
 /** "A그룹(수학)"처럼, 한 교과로만 된 그룹에는 교과 이름을 붙입니다. */
@@ -492,8 +495,8 @@ export function soundRule(model, rule, lost = []) {
 }
 
 /** 내 계획에 "모두 듣는 과목"을 더한 것. 대학 조건과 순서를 따질 때 씁니다. */
-export const withFixed = (plan, rules) =>
-  Object.fromEntries([["1", learned(rules)], ...TERMS.map((t) => [t, [...new Set([...fixedIn(rules, t), ...(plan[t] || [])])]])]);
+export const withFixed = (plan, rules, offer) =>
+  Object.fromEntries([["1", learned(rules, offer)], ...TERMS.map((t) => [t, [...new Set([...fixedIn(rules, t), ...(plan[t] || [])])]])]);
 
 /** 그룹별로 [담은 수, 골라야 하는 수] */
 export function usage(plan, rules, t) {
@@ -589,7 +592,7 @@ export function autoFill(model, recs, offer, plan, rules = {}) {
 /** 추천으로 다 차지 않는 그룹에서, 추천이 가장 많은 교과의 과목을 후보로 고릅니다. 담지는 않습니다.
  *  wait: 앞 학기 과목을 먼저 골라야 후보가 생기는 그룹 */
 export function candidates(model, recs, offer, next, rules = {}) {
-  const weight = {}, done = planned(withFixed(next, rules));
+  const weight = {}, done = planned(withFixed(next, rules, offer));
   for (const r of recs) if (r.score >= 3) weight[r.subject.group] = (weight[r.subject.group] || 0) + 1;
   const grouped = (n) => TERMS.some((t) => typeof groupOf(rules[t], n) === "number");
   const ready = (n) => !STRICT.has(model.byName.get(n).group)
@@ -648,9 +651,9 @@ export function warnings(model, plan, offer, rules = {}, past = {}) {
     });
     for (const n of plan[t] || []) if (groupOf(rule, n) === null) out.push({ name: n, text: `${TERM_LABEL[t]}에 담은 ${josa(n, "은/는")} 어느 그룹에도 들어 있지 않아요.` });
   }
-  const mine = withFixed(plan, rules);
+  const mine = withFixed(plan, rules, offer);
   rules = { ...past.rules, ...rules };
-  plan = withFixed({ ...plan, ...past.plan }, rules);
+  plan = withFixed({ ...plan, ...past.plan }, rules, offer);
   for (const t of TERMS) for (const n of mine[t] || []) {
     const strict = STRICT.has(model.byName.get(n)?.group);
     // 앞 학기에 고를 수 있던 과목일 때만 고른 자리에 바로 띄웁니다(term, brief). 학교가 같은 학기에 열거나 열지 않아서 생긴 것은 아래 목록에만 적습니다.
@@ -716,7 +719,7 @@ export function lineMap(model, group, offer, highlight) {
 /** 지금 계획을 질문으로 정리합니다. 챗봇은 이 화면을 모르므로 그룹까지 풀어 적고, 모르는 것은 모른다고 적습니다. */
 export function askText(model, { offer, dept, targets = [], plan, rules = {}, terms = TERMS, example = false, from = "", note = "" }) {
   const list = (names) => names.join(", "), picked = (names) => `${list(names)}${josa(names.at(-1), "을/를").slice(-1)}`;
-  const past = learned(rules), about = [`학교: ${offer.name} (${offer.region}, ${offer.kind})`, `희망 학과: ${dept ? dept.name : "아직 못 정했어요"}`];
+  const past = learned(rules, offer), about = [`학교: ${offer.name} (${offer.region}, ${offer.kind})`, `희망 학과: ${dept ? dept.name : "아직 못 정했어요"}`];
   if (targets.length) about.push(`견주어 볼 대학: ${list(targets.map((t) => t.name))}`);
   if (past.length) about.push(`1학년에 배우는 과목: ${list(past)}`);
   if (from) about.push(`선택 그룹: ${from}에서 가져왔어요. 학교 계획이라 바뀔 수 있어요`);
@@ -742,7 +745,7 @@ export function askText(model, { offer, dept, targets = [], plan, rules = {}, te
     if (rows.length) about.push("", `[${TERM_LABEL[t]}]${t[0] === "3" ? " 실제로 열리는지는 학교에 확인해야 해요" : ""}`, ...rows.map((x) => `- ${x}`));
   }
   if (unsure) about.push("", "학교에서 몇 과목을 고르게 하는지는 아직 다 확인하지 못했어요.");
-  const full = withFixed(plan, rules);
+  const full = withFixed(plan, rules, offer);
   const lack = targets.flatMap((t) => evaluate(model, t, offer, full, rules).filter((r) => r.state !== "done" && r.state !== "later").map((r) => `- ${t.name}: ${r.label}`));
   if (lack.length) about.push("", "[아직 못 채운 대학 권장과목]", ...lack);
   // 고쳐 쓰기 쉽게 질문을 맨 위에 둡니다

@@ -76,6 +76,15 @@ def labeled(raws):
     return got if len(set(got.values())) >= 3 and len({subjects[i]["group"] for i in got.values()}) >= 2 else {}
 
 
+# 올해 1학년의 모든 반이 배우는 과목 (scripts/first_year.py 가 만듭니다)
+first_year = {}
+with open(SRC / "neis_2026_grade1.csv", encoding="utf-8-sig", newline="") as f:
+    for r in csv.DictReader(f):
+        names = r["모든 반이 배우는 과목"].split("|")
+        marked = labeled(names)
+        ids = {marked[n] if n in marked else clean(n)[0] for n in names} - {None}
+        first_year[r["표준학교코드"]] = sorted(i for i in ids if subjects[i]["type"] != "공통")
+
 schools, unknown = [], Counter()
 with open(SRC / "neis_2026_grade2.csv", encoding="utf-8-sig", newline="") as f:
     rows = list(csv.reader(f))[1:]
@@ -93,7 +102,7 @@ for office, name, code, _, kind, found, addr, s1, s2 in rows:
         sems.append(sorted(ids))
         etc.append(others[:20])
     if any(sems) or any(etc):
-        schools.append([name, addr, kind, code, sems[0], sems[1], etc[0], etc[1]])
+        schools.append([name, addr, kind, code, sems[0], sems[1], etc[0], etc[1], *([first_year[code]] if first_year.get(code) else [])])
 schools.sort(key=lambda s: (s[0], s[1]))
 
 # ---------- 서울대 ----------

@@ -25,9 +25,20 @@ def near(values, gap):
     return [sum(g) / len(g) for g in out]
 
 
+def runs(marks, least):
+    """촘촘히 이어진 점들의 처음과 끝. least개보다 적게 이어진 것은 뺍니다"""
+    out = []
+    for a, b in sorted(marks):
+        if out and a - out[-1][1] <= 2.5:
+            out[-1][1:] = [max(out[-1][1], b), out[-1][2] + 1]
+        else:
+            out.append([a, b, 1])
+    return [(a, b) for a, b, n in out if n >= least]
+
+
 def thin(page):
     """가로선 [(높이, 왼쪽, 오른쪽)]과 세로선 [(자리, 위, 아래)]. 엑셀에서 만든 PDF는 선을 가는 네모로 그립니다"""
-    flat, tall = [], []
+    flat, tall, dots = [], [], []
     size = lambda r: (r["x1"] - r["x0"], r["bottom"] - r["top"])
     big = [(k, r) for k, r in enumerate(page.rects) if min(size(r)) > 4 and r["fill"]]
     for k, r in enumerate([*page.rects, *page.lines]):
@@ -36,14 +47,21 @@ def thin(page):
         c = c if isinstance(c, (list, tuple)) else [c]
         if k < len(page.rects) and len(c) in (1, 3) and all(isinstance(v, (int, float)) and v >= 0.97 for v in c):  # 흰 선은 보이지 않습니다
             continue
-        if h <= 2.4 and w > 2 or h <= w <= 2:  # 점선은 아주 짧은 선이 이어진 것
+        if h <= 2.4 and w > 2 or h <= w + 0.1 <= 2.1:  # 점선은 아주 짧은 선이 이어진 것
             y, parts = (r["top"] + r["bottom"]) / 2, [(r["x0"], r["x1"])]
             for n, c in big:  # 나중에 그린 네모에 가려져 보이지 않는 선은 뺍니다
                 if k < n and c["top"] + 1.5 < y < c["bottom"] - 1.5 and c["x0"] < r["x1"] and c["x1"] > r["x0"]:
                     parts = [(p, q) for a, b in parts for p, q in ((a, min(b, c["x0"])), (max(a, c["x1"]), b)) if q - p > 0.3]
-            flat += [(y, *p) for p in parts]
+            flat += [(y, *p) for p in parts] if w > 2 else []
+            dots += [(p, q, r["top"], r["bottom"]) for p, q in parts] if w <= 2 else []
         elif w <= 2.4 and h > 2:
             tall.append(((r["x0"] + r["x1"]) / 2, r["top"], r["bottom"]))
+    rows, cols = {}, {}
+    for p, q, top, bottom in dots:
+        rows.setdefault(round(top + bottom, 1), []).append((p, q))
+        cols.setdefault(round(p + q, 1), []).append((top, bottom))
+    flat += [(y / 2, *run) for y, marks in rows.items() for run in runs(marks, 1)]
+    tall += [(x / 2, *run) for x, marks in cols.items() for run in runs(marks, 6)]
     return flat, tall
 
 
@@ -196,22 +214,41 @@ SPARE = re.compile(r"\s*[\[(（]\s*(\d+(?:\.\d+)?)\s*[)\]）]\s*")  # "[2]": 반
 TAKE = re.compile(r"택\s*(\d+)")
 VAGUE = re.compile(r"택\s*\d+\s*(?:이상|이내|[~∼～,/또]|-\s*\d)|택\s*(?!\d)")
 AWAY = re.compile(r"공유캠퍼스|온라인 ?학교|공동 ?교육|거점|방과후|증배|순증|소인수|희망")  # 다른 학교에서 듣거나 희망자만 더 듣는 과목
-SUMS = re.compile(r"소계|합계|총계|총이수|체험활동|동아리활동|자율·?자치|이수학점|편성학점")
+SUMS = re.compile(r"소계|합계|총계|총이수|체험활동|동아리활동|자율·?자치|이수학점|편성학점|과목수")
 
 
 def grid_terms(table, course):
     """{학기: (지정 과목, 순서를 바꿔 듣는 과목, 그룹, 까닭, 읽은 학점, 학교가 적은 학점)}, 두 학점이 같은 학기, 어느 학기에도 들지 못한 과목"""
     cols = {t[0]: k for k, t in enumerate(table["terms"]) if t[1] == course or len(table["terms"]) == 6}
     rows, sums, free = [], [], False
+    credit = {}  # 운영 학점 칸이 선택군마다 하나로 합쳐진 표: 선택군에 적힌 학점
+    for r in table["rows"]:
+        if r["keys"] and FULL.fullmatch(r["unit"]) and not SUMS.search(re.sub(r"\s", "", r["whole"])):
+            credit.setdefault(r["keys"][0], set()).add(r["unit"].strip())
     for r in table["rows"]:
         label = re.sub(r"\s", "", r["whole"])
         if SUMS.search(label):
             sums.append((label, r["cells"]))
             free = free or "지정" in label  # "학교 지정 과목 … 소계" 아래는 모두 선택 과목입니다
+        elif re.search(r"[가-힣A-Za-z]", r["name"]) and any(re.search(r"\d", c[1]) for c in r["cells"]) and not r["unit"].strip() and not re.search(r"활동|자치|체험|학점", r["whole"]):
+            alone = [c[1] for c in r["cells"] if FULL.fullmatch(c[1]) and sum(q["cells"][k][0] == c[0] for q in table["rows"] for k in range(len(q["cells"]))) == 1]
+            known = credit.get(r["keys"][0], set()) if r["keys"] and "선택군" in r["left"][0].replace(" ", "") else set()
+            rows.append(dict(r, free=free, unit=known.copy().pop() if len(known) == 1 else alone[0] if len(alone) == 1 else "0"))
         elif re.search(r"[가-힣A-Za-z]", r["name"]) and FULL.fullmatch(r["unit"]):
             rows.append(dict(r, free=free))
     bare = not any(TAKE.search(c[1]) for r in rows for c in r["cells"])  # "택"을 쓰지 않는 표 (경남)
-    away = lambda r: bool(AWAY.search(" ".join([r["name"], *r["note"]])))
+    away = lambda r: bool(AWAY.search(" ".join([r["name"], *r["note"]])) or re.search(r"소인수|공동|공유|온라인", r["left"][0]) or re.match(r"\W*공동\W", r["name"]))
+    units = list(dict.fromkeys(r["keys"][0] for r in rows if bare and r["keys"] and "선택군" in r["left"][0].replace(" ", "")))
+    for b in units:  # 묶음은 "선택군A"라는 이름이 정합니다. 가로줄이 잘못 그어져 떨어져 나간 빈 줄은 같은 선택군의 칸에 넣습니다
+        js = [r for r in rows if r["keys"][0] == b and not away(r)]
+        lone = [r for r in js if not any(re.search(r"\d", c[1]) for c in r["cells"])]
+        for k in cols.values() if lone else ():
+            marked = {r["cells"][k][0]: r["cells"][k] for r in js if re.search(r"\d", r["cells"][k][1])}
+            for seg, c in marked.items() if len(marked) == 1 else ():
+                held = [r for r in js if r["cells"][k][0] == seg]
+                for r in lone if len(held) > 1 else ():
+                    if r["unit"] == held[0]["unit"]:
+                        r["cells"] = [*r["cells"][:k], c, *r["cells"][k + 1:]]
     out, same = {}, set()
     for sem, k in cols.items():
         fix, spare, groups, extra, bad, done = [], [], [], [], "", set()
@@ -260,7 +297,7 @@ def grid_terms(table, course):
                 bad = bad or f"그룹의 학점이 맞지 않음: 택{take} {sorted(credit)} {sorted(unit)}"
             elif not swap:
                 groups += parts
-        for b in dict.fromkeys(r["keys"][0] for r in rows if bare and r["keys"] and "선택군" in r["left"][0].replace(" ", "")):
+        for b in units:
             # "선택군A"의 위쪽 네 줄에 3이 하나씩 적혀 있으면, 선택군의 3학점 과목 가운데 넷을 고른다는 뜻입니다
             js = [j for j in range(len(rows)) if rows[j]["keys"][0] == b and not away(rows[j])]
             ones = [j for j in js if FULL.fullmatch(cell(j)[1]) and sum(cell(x)[0] == cell(j)[0] for x in range(len(rows))) == 1]
@@ -284,7 +321,7 @@ def grid_terms(table, course):
             if len(wide) > len(each) > 1 and set(each) == unit:  # 경남: "3 3 3"은 3학점 과목을 셋 고른다는 뜻
                 groups += [(each.count(u), [(rows[j]["name"], u) for j in wide if float(rows[j]["unit"]) == u]) for u in sorted(unit)]
                 continue
-            if len(wide) > 1 and FULL.fullmatch(said) and len(unit) == 1 and float(said) / min(unit) in range(1, len(wide)):  # "택"을 적지 않은 그룹. 학점은 학기 합계로 확인합니다
+            if len(wide) > 1 and FULL.fullmatch(said) and len(unit) == 1 and min(unit) and float(said) / min(unit) in range(1, len(wide)):  # "택"을 적지 않은 그룹. 학점은 학기 합계로 확인합니다
                 groups.append((int(float(said) / min(unit)), [(rows[j]["name"], *unit) for j in wide]))
             elif len(wide) > 1 or r["free"] and any(TAKE.search(cell(j)[1]) for j in range(len(rows)) if block(j) == block(i)):
                 bad = bad or f"고르는 수 없이 적힌 학점: {said[:20]}"

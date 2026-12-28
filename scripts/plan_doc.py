@@ -276,8 +276,18 @@ BROKEN = {"‚": "2", "ƒ": "3", "„": "4", "…": "5", "†": "6", "‡": "7",
 mended = lambda t: re.sub(r"택\s*([‚ƒ„…†‡ˆ‰])", lambda m: "택" + BROKEN[m[1]], re.sub(r"\[\s*택\s*\]", "[택1]", t))
 
 
+CHAIN = re.compile(r"([가-힣A-Za-z][가-힣A-Za-z·\- ]*?)(\s*)([1Ⅰ])((?:\s*[,，/·]\s*[2-4ⅡⅢⅣ])+)(?![\d가-힣A-Za-z])")
+
+
+def unroll(m):
+    """"스포츠 생활1, 2" → "스포츠 생활1, 스포츠 생활2" """
+    marks = [m[3], *re.findall(r"[2-4ⅡⅢⅣ]", m[4])]
+    return ", ".join(f"{m[1].strip()}{m[2]}{x}" for x in marks) if "".join(marks) in ("12", "123", "1234", "ⅠⅡ", "ⅠⅡⅢ", "ⅠⅡⅢⅣ") else m[0]
+
+
 def pieces(text, known):
     """줄이 바뀐 이름은 잇고, 쉼표·빗금·줄바꿈으로 적은 목록은 나눕니다"""
+    text = CHAIN.sub(unroll, text)
     whole = re.sub(r"\s*\n\s*", " ", text).strip()
     if not re.search(r"[가-힣A-Za-z]", whole):
         return []
@@ -286,7 +296,7 @@ def pieces(text, known):
     if plain(whole) in known or not re.search(r"[,，、/;▪\n]", text.strip()) and not split(plain(whole), known):
         return [whole]
     out = []
-    for part in re.split(r"[,，、;▪](?![^()]*\))|/(?!\s*(?:도덕|역사))", text):
+    for part in re.split(r"[,，、;▪](?![^()]*\))|/(?!\s*(?:도덕|역사)|[^\[\]]*\])", text):
         flat = re.sub(r"\s*\n\s*", " ", part).strip()
         lines = [x.strip() for x in part.split("\n") if x.strip()]
         if not flat:
@@ -629,11 +639,12 @@ def doc_terms(plan):
 def read_terms(plan, way):
     """편제표 하나 → grid_terms 와 같은 모양 {학기: (지정, 교대, 그룹, 까닭, 읽은 학점, 학교가 적은 학점, 고르는 수를 모르는 묶음)}, 합계가 맞는 학기, 어느 학기에도 들지 못한 과목.
     way: solve 의 방법과, turn "(3) 택(1)"은 다른 반의 차례, all 희망자 과목도 모두 넣기, twin 맞닿은 똑같은 "택4 12"는 한 묶음"""
-    body, stem = [], lambda n: re.sub(r"[\dⅠⅡⅢI\s]+$", "", n)
+    body, stem = [], lambda n: re.sub(r"[\dⅠⅡⅢⅣI\s]+$", "", n)
+    chain = lambda names: len({stem(n) for n in names}) == 1 and "".join(n[-1] for n in names) in ("12", "1234", "ⅠⅡ", "ⅠⅡⅢⅣ")
     first = next((k for k, r in enumerate(plan["body"]) if any(TAKE.search(v) for v in r["value"].values()) or any(picky(t) for _, t in r["side"])), 0)  # 여기부터 선택 과목
     for k, r in enumerate(plan["body"]):
         on = [s for s in SEMS if FULL.fullmatch(r["value"][s])]
-        if len(r["names"]) > 1 and len(on) == len(r["names"]) and (len({stem(n) for n in r["names"]}) == 1 or "지정" in r["label"] or k < first) and not any(TAKE.search(t) for _, t in r["side"]):
+        if len(r["names"]) > 1 and len(on) == len(r["names"]) and (chain(r["names"]) or (len({stem(n) for n in r["names"]}) == 1 or "지정" in r["label"] or k < first) and not any(TAKE.search(t) for _, t in r["side"])):
             # "공통국어1 / 공통국어2"와 두 학기의 4, 4: 앞 과목부터 차례로
             body += [dict(r, names=[n], home=(r["home"], n), value={s: v if s == t else "" for s, v in r["value"].items()}) for n, t in zip(r["names"], on)]
         else:
@@ -679,6 +690,14 @@ def read_terms(plan, way):
             if way == "turn" and len(rows) > 1 and all(TAKE.search(r["value"][sem]) and re.search(r"[(（]\s*\d+\s*[)）]", TAKE.sub("", r["value"][sem]) if "(" not in TAKE.search(r["value"][sem])[0] else r["value"][sem]) and len(re.findall(r"\d+", r["value"][sem])) == 2 for r in rows):
                 continue
             kind, what = solve(real or rows, sem, way)
+            if real and (kind == "그룹" and what[0] == len(what[1]) or kind == "까닭" and what[0] == "over") and any(TAKE.search(t) for r in real for t in [r["value"][sem], *(t for _, t in r["side"])]):
+                # "택3"인데 과목이 셋뿐이면 칸이 끊긴 것입니다. 바로 아래에 어느 학기에도 글이 없는 줄이 이어지면 한 묶음입니다
+                k, tail = where[id(real[-1])] + 1, []
+                while k < len(body) and not any(re.search(r"\d|택", v) for v in body[k]["value"].values()) and not away(body[k]):
+                    tail.append(dict(body[k], value=dict(body[k]["value"], **{sem: real[-1]["value"][sem]}), side=real[-1]["side"], unit=body[k]["unit"] or real[-1]["unit"]))
+                    k += 1
+                if tail:
+                    kind, what = solve(real + tail, sem, way)
             if all(SPARE.fullmatch(r["value"][sem]) for r in rows) and len({n for r in rows for n in r["names"]}) > 1:  # "(3)"만 적힌 묶음은 다른 반의 차례
                 continue
             if kind == "교차":

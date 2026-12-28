@@ -9,8 +9,8 @@ from plan_why import moved, why
 
 DOTS = r"[\s·・ㆍᆞ‧∙•․･⋅˙ž.,'’`\"“”]"
 # 이름 앞뒤에 붙은 묶음 이름과 설명: "과학-진로] 전자기와 양자", "고시외_과학 교양", "가) 도시의 미래 탐구", "프로그래밍(전문)", "관광 중국어 (택5)"
-TAG = re.compile(r"^\s*(?:[(（](?:온라인|경남온|온|기|[가나다라마바사아자차카타파하])[)）]\s*#?|고시\s*외\s*[_:]\s*|\[?(?:[가-힣]*-)?(?:일반|진로|융합|공통)\]\s*|\[?(?:선택군\s*[A-Z]\s*)?택\s*\d\s*\]\s*|[가나다라마바사아자차카타파하]\)\s*|[가나다라마바사아자차카타파하]\.\s+)")
-TAIL = re.compile(r"\s*[(（]\s*(?:택\s*\d|전문|융|융합|교양|예정|AI)\s*[)）]\s*$|\s*\*\s*반드시.*$|\s*\[학기별 교차\]?$")
+TAG = re.compile(r"^\s*(?:[(（](?:온라인|경남온|온공|온|기|전문|[가나다라마바사아자차카타파하])[)）]\s*#?|고시\s*외\s*[_:]\s*|\[?(?:[가-힣]*-)?(?:일반|진로|융합|공통)\]\s*|\[?(?:선택군\s*[A-Z]\s*)?택\s*\d\s*\]\s*|[가나다라마바사아자차카타파하]\)\s*|[가나다라마바사아자차카타파하]\.\s+)")
+TAIL = re.compile(r"\s*[(（]\s*(?:택\s*\d|전문|융|융합|진로|교양|예정|AI|5등급|온라인|소인수)\s*[)）]\s*$|\s*\*\s*반드시.*$|\s*\[학기별 교차\]?$")
 NOTE = re.compile(r"[(（](?:고시\s*외|타\s*시도|이음온학교|실습|[Pp])[^()（）]*[)）]|집중이수\s*:|\*\s*학교 특색 증배 과목\s*:")
 AREA = re.compile(r"\[(?:국영수|국어|수학|영어|사회|과학|체육|예술|예술체육|생활·교양|교양|특수)\]")
 ROMAN = {"1": "I", "2": "II", "3": "III", "4": "IV", "5": "V", "6": "VI"}
@@ -135,6 +135,7 @@ def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
             said[code, source] = note[source, school]
         if mixed:
             many.add(code)
+        fix, pick = fix.replace("<->", "↔"), pick.replace("<->", "↔")
         tables[code, year, source][sem] = (list(fixed(fix)), groups(pick), care, lost_)
         for x in [*tables[code, year, source][sem][0], *(g for _, g in tables[code, year, source][sem][1])]:
             names.learn(x)

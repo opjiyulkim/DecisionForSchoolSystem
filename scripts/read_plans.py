@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""교육청에 올라온 학교별 교육과정 편성표(경기 PDF, 전북 엑셀)를 읽어 data/plans.csv 로 정리합니다.
+"""교육청에 올라온 학교별 교육과정 편성표(경기 PDF, 전북·인천 엑셀)를 읽어 data/plans.csv 로 정리합니다.
 
 사용법: pip install pdfplumber openpyxl
         python3 scripts/fetch_plans.py <폴더>     # 원본 내려받기 (레포에는 넣지 않습니다)
@@ -216,7 +216,7 @@ def gyeonggi(folder, pool):
                 terms[sem] = (split_names(fix), groups_of(picks))
             except ValueError as e:
                 terms[sem] = str(e)
-        yield "경기도", f["name"], f["year"], f["id"], terms, found["mixed"], found["year"] in ("", f["year"])
+        yield "경기도", f["name"], f["year"], f["id"], terms, found["mixed"], found["year"] in ("", f["year"]), None
 
 
 # ---------- 전북: 엑셀. 과목마다 "지정" 또는 "선택N"과 고르는 수가 적혀 있습니다 ----------
@@ -266,7 +266,100 @@ def jeonbuk(folder, pool):
                 if len({n for *_, n in list_}) != 1 or not list_[0][2]:
                     bad = "고르는 수가 여럿"
             terms[sem] = bad or (fix, [(int(v[0][2]), [(a, b) for a, b, _ in v]) for v in picks.values()])
-        yield "전북특별자치도", school, year, f["id"], terms, False, True
+        yield "전북특별자치도", school, year, f["id"], terms, False, True, None
+
+
+# ---------- 인천: 엑셀. 그룹마다 "택(4)"와 학기별 학점이, 맨 아래에 학기별 학점 합계가 적혀 있습니다 ----------
+EXTRA = re.compile(r"^\[(공동\()?순증")  # 희망자만 더 듣는 과목. 학교도 학점 합계에 넣지 않습니다
+
+
+def read_incheon(path):
+    import openpyxl
+    warnings.filterwarnings("ignore")
+    out = {}
+    for ws in openpyxl.load_workbook(path, data_only=True).worksheets:
+        year = re.match(r"(20\d\d) ?입학생", ws.title)
+        rows = [[c if isinstance(c, (int, float)) else squash(c) for c in r] for r in ws.iter_rows(values_only=True)]
+        end = next((i for i, r in enumerate(rows) if re.match(r"이수 ?학점 ?소계", str(r[0]))), None)
+        if not year or end is None or "세부과목명" not in rows[3] or len(rows[3]) < 17:
+            continue
+        spans = {(m.min_col, m.min_row - 1): m.max_row for m in ws.merged_cells.ranges if m.min_col == m.max_col}
+        notes, blocks, i = {}, [], 4
+        for r in range(4, end):  # 비고는 합쳐진 칸의 첫 줄에만 있습니다
+            for k in range(r, spans.get((17, r), r + 1)):
+                notes[k] = rows[r][16] or notes.get(k, "")
+        while i < end:
+            j = spans.get((6, i), i + 1)
+            blocks.append([rows[i][5], [[rows[k][4], rows[k][7], [x or 0 for x in rows[k][8:14]], notes[k]] for k in range(i, j) if rows[k][4]]])
+            i = j
+        out[year[1]] = dict(blocks=blocks, total=rows[end][8:14])
+    return path.stem, out
+
+
+def pair(a, b):
+    """두 과목을 1·2학기에 반마다 번갈아 듣는지. 학점이 같고 같은 학년의 다른 학기에 하나씩 적혀 있습니다"""
+    at = [[k for k, c in enumerate(x[2]) if c] for x in (a, b)]
+    return "교차" in f"{a[3]}{b[3]}" and all(len(k) == 1 for k in at) and at[0] != at[1] and at[0][0] // 2 == at[1][0] // 2 and a[2][at[0][0]] == b[2][at[1][0]]
+
+
+def incheon_terms(table):
+    """{학기: (지정 과목, 그룹) 또는 까닭}, 학교가 적은 합계와 똑같은 학기"""
+    fix, picks, bad = defaultdict(list), defaultdict(list), {}
+    for take, names in table["blocks"]:
+        names = [n for n in names if not EXTRA.match(n[0])]
+        sems = sorted({k for n in names for k, c in enumerate(n[2]) if c})
+        if not sems:
+            continue
+        i = 0
+        if not take:  # 지정 과목
+            while i < len(names):
+                a, b = names[i], names[i + 1] if i + 1 < len(names) else None
+                both = b and pair(a, b)
+                for k in sorted(k for n in ((a, b) if both else (a,)) for k, c in enumerate(n[2]) if c):
+                    fix[k].append((f"{a[0]}↔{b[0]}" if both else a[0], max(a[2][k], b[2][k] if both else 0)))
+                i += 2 if both else 1
+            continue
+        take, own, unit = [int(n) for n in re.findall(r"\d+", str(take))], [n for n in names if any(n[2])], {n[1] for n in names}
+        if len(names) == 2 and len(own) == 2 and pair(*names):  # 학기를 하나씩 적은 교차 수강
+            for k in sems:
+                fix[k].append((f"{names[0][0]}↔{names[1][0]}", max(n[2][k] for n in names)))
+        elif len(own) > 1 and take == [len(names)] and all(sum(map(bool, n[2])) == 1 for n in names):  # 모두 듣는 그룹. 과목마다 학기가 적혀 있습니다
+            for n in names:
+                fix[next(k for k, c in enumerate(n[2]) if c)].append((n[0], max(n[2])))
+        else:
+            many = {k: names[0][2][k] / names[0][1] if names[0][1] else 0 for k in sems}
+            whole = len(own) == 1 and own[0] is names[0] and len(unit) == 1 and all(n == int(n) and 1 <= n <= len(names) for n in many.values()) and len(names) >= len(sems)
+            # 한 학기면 적힌 수와, 여러 학기면 합이나 학기마다의 수와 같아야 합니다. 과목 수보다 큰 "택"은 잘못 적은 것이라 학점을 믿습니다
+            fits = len(take) == 1 and (sum(many.values()) == take[0] or len(sems) > 1 and set(many.values()) == {take[0]} or len(sems) == 1 and take[0] > len(names))
+            if not whole or not fits:
+                bad.update({k: "고르는 수가 분명하지 않음" for k in sems})
+            elif len(names) == 2 and len(sems) == 2 and sems[0] // 2 == sems[1] // 2 and "교차" in names[0][3] + names[1][3]:
+                for k in sems:
+                    fix[k].append((f"{names[0][0]}↔{names[1][0]}", names[0][1]))
+            else:
+                for k in sems:
+                    picks[k].append((int(many[k]), [(n[0], n[1]) for n in names]))
+    # 학교가 학점을 다른 학기 칸에 적으면 합계도 함께 틀어지므로, 한 학기에 들을 만한 학점(25~32)일 때만 믿습니다
+    same = {k for k in range(6) if k not in bad and 25 <= (table["total"][k] or 0) <= 32 and abs(sum(c for _, c in fix[k]) + sum(n * g[0][1] for n, g in picks[k]) - table["total"][k]) < 0.01}
+    return {SEMS[k]: bad.get(k) or (fix[k], picks[k]) for k in range(6)}, {SEMS[k] for k in same}
+
+
+def incheon(folder, pool):
+    saved = folder / "ic-cells.json"
+    cells = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else {}
+    for name, sheets in pool.imap_unordered(read_incheon, [p for p in sorted((folder / "ic").glob("*.xlsx")) if p.stem not in cells], 4):
+        cells[name] = sheets
+    saved.write_text(json.dumps(cells, ensure_ascii=False), encoding="utf-8")
+    newest, count = {}, Counter()  # 같은 입학 연도는 가장 최근 해의 파일을, 과정마다 표가 다르면 일반 과정의 표를 씁니다
+    for f in json.loads((folder / "ic-list.json").read_text(encoding="utf-8")):
+        count[f["name"], f["year"]] += 1
+        for year in cells.get(f["id"], {}):
+            old = newest.get((f["name"], year))
+            if not old or (f["year"], f["kind"] == "일반") > (old["year"], old["kind"] == "일반"):
+                newest[f["name"], year] = f
+    for (school, year), f in sorted(newest.items()):
+        terms, same = incheon_terms(cells[f["id"]][year])
+        yield "인천광역시", school, year, f["id"], terms, count[school, f["year"]] > 1, True, same
 
 
 # ---------- 확인하고 쓰기 ----------
@@ -315,18 +408,19 @@ SHORT = [(r"여고$", "여자고등학교"), (r"외고$", "외국어고등학교
 def main(folder):
     with open(ROOT / "data" / "neis_2026_grade2.csv", encoding="utf-8-sig", newline="") as f:
         neis = [r for r in csv.reader(f)][1:]
-    schools = {(r[6].split()[0], re.sub(r"\s", "", r[1])): r for r in neis}
+    schools = {(r[0], re.sub(r"\s", "", r[1])): r for r in neis}  # 교육청과 이름. 소재지는 "인천"처럼 줄여 적은 곳이 있습니다
 
     def find(region, name):
         name = re.sub(r"\s", "", name)
         for a, b in [("^", ""), *SHORT]:
             name = re.sub(a, b, name)
-            if (region, name) in schools:
-                return schools[region, name]
+            if (region + "교육청", name) in schools:
+                return schools[region + "교육청", name]
 
     why, out, count, many = Counter(), [], Counter(), set()
     with Pool() as pool:
-        for region, name, year, source, terms, mixed, titled in [*gyeonggi(folder, pool), *jeonbuk(folder, pool)]:
+        # same: 표에 적힌 학점 합계와 똑같이 읽은 학기. 합계가 적혀 있지 않은 지역은 None
+        for region, name, year, source, terms, mixed, titled, same in [*gyeonggi(folder, pool), *jeonbuk(folder, pool), *incheon(folder, pool)]:
             school = find(region, name)
             if year not in YEARS or not school or school[4] not in ("일반고", "자율고"):  # 특성화고·특목고는 학과마다 표가 달라 넣지 않습니다
                 why[f"{region}: " + ("앱에 없는 학교" if not school else "특성화고·특목고" if year in YEARS else "다른 입학 연도")] += 1
@@ -349,14 +443,14 @@ def main(folder):
                     mine = [plain(n) for n, _ in t[0] + [x for _, g in t[1] for x in g]]
                     if len(seen) >= 10 and sum(any(x.startswith(n) for x in seen) for n in mine) < len(mine) * 0.5:  # "경제A경제"처럼 반이 붙은 이름이 있습니다
                         bad, broken = "시간표와 많이 다름", broken + 1
-                if not bad and not settled(sem, totals):
+                if not bad and (sem not in same if same is not None else not settled(sem, totals)):
                     bad = "학점 합계가 맞지 않음"
                 if bad:
                     why[f"{region} {sem}: {bad}"] += 1
                 else:
                     good[sem] = t
             upper = sum(s[0] != "1" for s in good)
-            if broken > 1 or not upper:  # 2·3학년 네 학기 가운데 둘 이상 읽지 못했으면 표 전체를 믿기 어렵습니다
+            if broken > 1 and same is None or not upper:  # 2·3학년 네 학기 가운데 둘 이상 읽지 못했으면 표 전체를 믿기 어렵습니다
                 why[f"{region}: 두 학기 이상 읽지 못함"] += 1
                 continue
             count[region, year, f"{upper}학기"] += 1

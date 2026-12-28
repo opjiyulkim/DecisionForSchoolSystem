@@ -107,7 +107,7 @@ def plans(path, fixes, notes, subjects):
     with open(path, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f))[1:]
     with open(notes, encoding="utf-8", newline="") as f:
-        note = {r[0]: r[3] for r in list(csv.reader(f))[1:]}
+        note = {(r[0], r[1]): r[3] for r in list(csv.reader(f))[1:]}  # 파일 번호는 시도마다 따로라서 학교 이름과 함께 봅니다
 
     def fixed(text):
         for n in filter(None, text.split("|")):
@@ -117,7 +117,10 @@ def plans(path, fixes, notes, subjects):
     groups = lambda text: [(int(n), re.split(r"[|↔]", l)) for n, l in (g.split(":", 1) for g in text.split(";") if g)]
     tables = defaultdict(dict)
     many = set()  # 학과나 과정마다 표가 따로 있는 학교. 보통과(일반계) 표만 들어 있습니다
-    for _, _, code, year, sem, fix, pick, _, source, mixed in rows:
+    said = {}
+    for _, school, code, year, sem, fix, pick, _, source, mixed in rows:
+        if (source, school) in note:
+            said[code, source] = note[source, school]
         if mixed:
             many.add(code)
         tables[code, year, source][sem] = (list(fixed(fix)), groups(pick))
@@ -163,7 +166,7 @@ def plans(path, fixes, notes, subjects):
         if any(s[0] != "1" for s in terms):
             if past:
                 terms = {"1": [list(dict.fromkeys(past))], **terms}
-            out[code][year] = dict(f=source, t=terms, **({"swap": swap} if swap else {}), **({"many": 1} if code in many else {}), **({"note": note[source]} if source in note else {}))
+            out[code][year] = dict(f=source, t=terms, **({"swap": swap} if swap else {}), **({"many": 1} if code in many else {}), **({"note": said[code, source]} if (code, source) in said else {}))
         else:
             why["남은 학기가 없음"] += 1
     used = Counter(x for y in out.values() for p in y.values() for t in p["t"].values() for g in t for x in g if isinstance(x, str) and x not in order)

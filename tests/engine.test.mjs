@@ -642,3 +642,19 @@ test("한 학기 시간표가 없는 학교에서는 그 학기를 모른다고 
   assert.deepEqual([unseen(full), unseen(offer)], [true, false]);
   assert.ok(!/undefined|null/.test(E.askText(m, { offer, dept: null, plan: empty(), rules: {}, terms: ["2-1", "2-2", "3-1"] })));
 });
+
+test("인천 편제표를 원본과 같은 그룹으로 읽고, 전주 학교의 2027년 입학생 표가 있다", () => {
+  const code = (q) => offerOf(q).code, at = (q, year) => E.planRules(m, plans[code(q)][year]), sizes = (r) => r.n.map((n, g) => `${E.members(r, g).length}중${n}`);
+  // 인하사대부고 원본(엑셀): 2학년 1학기 택(1) 3과목, 택(4) 11과목 / 3학년 2학기 택(5) 9과목, 택(4) 10과목
+  const inha = at("인하사대부고", "2026"), r = inha.rules;
+  assert.deepEqual(["2-1", "2-2", "3-1", "3-2"].map((t) => sizes(r[t]).sort()), [["11중4", "3중1"], ["11중4"], ["11중4", "3중1"], ["10중4", "9중5"]]);
+  assert.deepEqual(E.members(r["2-1"], "fix").sort(), ["대수", "생태와 환경", "스포츠 문화", "영어Ⅰ", "음악", "화법과 언어"]); // 생태와 환경↔인간과 철학은 한 학기에 하나씩
+  assert.ok(E.members(r["2-2"], "fix").includes("인간과 철학") && inha.note.includes("한 과목은 무조건"));
+  // "[순증]"은 희망자만 더 듣는 과목이라 넣지 않는다. 학점을 엉뚱한 학기에 적은 학기는 비워 둔다
+  assert.ok(!Object.values(at("부개고", "2026").rules).some((x) => "간호의 기초" in x.set || Object.keys(x.set).some((n) => n.includes("순증"))));
+  assert.deepEqual(at("인천고", "2026").lack, ["2-1", "2-2"]);
+  // 목록의 첫 쪽(가장 새 파일)을 빠뜨리지 않는다
+  for (const q of ["전주여고", "전주고", "전주한일고"]) assert.ok(plans[code(q)]["2027"], q);
+  const count = (x) => Object.keys(plans).filter((c) => m.schools.find((s) => s[3] === c)[1].startsWith(x)).length;
+  assert.deepEqual(["경기", "인천", "전북"].map((x) => count(x) >= { 경기: 380, 인천: 80, 전북: 85 }[x]), [true, true, true]);
+});

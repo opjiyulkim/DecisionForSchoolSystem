@@ -31,7 +31,7 @@ const EDGES = [
 export const COMMON = ["공통국어", "공통수학", "공통영어", "통합사회", "한국사", "통합과학"];
 // 앞 단계를 건너뛰면 실제로 따라가기 어려운 교과. 추천할 때 앞 과목을 함께 끌어옵니다.
 const STRICT = new Set(["수학", "과학", "제2외국어/한문"]);
-// 그 가운데 앞 과목 없이 여는 학교도 있어 막지는 않는 과목. 경기·전북 편성표에서 나머지는 95% 넘게 앞 과목을 먼저 엽니다
+// 그 가운데 앞 과목 없이 여는 학교도 있어 막지는 않는 과목. 경기·인천·전북 편성표에서 나머지는 95% 넘게(고급 미적분은 91%) 앞 과목을 먼저 엽니다
 const LOOSE = new Set(["경제 수학", "인공지능 수학", "실용 통계", "한문 고전 읽기"]);
 
 export const SCIENCE_CAREER = ["역학과 에너지", "전자기와 양자", "물질과 에너지", "화학 반응의 세계", "세포와 물질대사", "생물의 유전", "지구시스템과학", "행성우주과학"];
@@ -114,7 +114,7 @@ const census = once((model) => {
 });
 export const openedBy = (model, name) => Object.entries(census(model).at.get(bare(name)) || {}).sort((a, b) => b[1] - a[1]);
 
-/** 경기·전북 편성표에서 과목마다 여는 학교 수와 학년 */
+/** 경기·인천·전북 편성표에서 과목마다 여는 학교 수와 학년 */
 const planCensus = once((plans, model) => {
   const at = new Map();
   for (const years of Object.values(plans)) {
@@ -253,7 +253,7 @@ export const termsOf = (offer, rules, name) =>
   TERMS.filter((t) => (rules?.[t] ? groupOf(rules[t], name) !== null : offer.open(name).includes(t)));
 
 /** 그 과목을 여는 다른 학기. 2학년 시간표와 선택 그룹을 함께 봅니다. 같은 과목을 두 학기에 여는 학교는 드뭅니다
- *  (네 학기가 다 있는 편성표에서 2학년 과목을 3학년에 또 여는 비율 1.5%, 3학년 1학기 과목을 2학기에 또 여는 비율 11%) */
+ *  (네 학기가 다 있는 편성표에서 2학년 과목을 3학년에 또 여는 비율 1.4%, 3학년 1학기 과목을 2학기에 또 여는 비율 10%) */
 export const elsewhere = (offer, rules, name, t) =>
   TERMS.filter((x) => x !== t && (groupOf(rules?.[x], name) !== null || offer.terms(name).includes(x)));
 
@@ -276,7 +276,7 @@ export function barrier(model, offer, plan, rules, name, t, trail = []) {
   }) || "";
 }
 
-/** 시간표가 없는 학기에 넣을 만한 과목을, 경기·전북 편성표에서 그 학기에 많이 여는 순서로 나눕니다.
+/** 시간표가 없는 학기에 넣을 만한 과목을, 경기·인천·전북 편성표에서 그 학기에 많이 여는 순서로 나눕니다.
  *  must: 모두 듣게 하는 학교가 많은 과목, usual: 그 학년에 여는 학교가 있는 과목, rare: 거의 열지 않는 과목, hard: 고급 과목 */
 export function usualSubjects(model, t) {
   const grade = TERMS.filter((x) => x[0] === t[0]), rate = (s, x, k = 0) => s.often?.[x]?.[k] || 0, most = (s) => Math.max(...grade.map((x) => rate(s, x)));

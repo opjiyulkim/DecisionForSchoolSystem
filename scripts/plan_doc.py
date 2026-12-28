@@ -156,7 +156,13 @@ def pdf(path, known):
             edges = [dict(orientation="h", x0=a, x1=b, top=y, bottom=y, width=b - a, height=0) for y, a, b in whole(flat)]
             edges += [dict(orientation="v", x0=x, x1=x, top=a, bottom=b, width=0, height=b - a) for x, a, b in tall]
             found = [t for t in cells_to_tables(intersections_to_cells(edges_to_intersections(edges, 4, 4))) if len(t) > 3]
-            for boxes in sorted(found, key=lambda t: min(b[1] for b in t)):
+            # 한 장에 두 쪽씩 인쇄한 문서는 왼쪽 쪽을 다 읽고 오른쪽으로 갑니다
+            half, spread = page.width / 2, page.width > page.height and {min(b[0] for b in t) > page.width / 2 for t in found} == {True, False} and all(max(b[2] for b in t) < page.width / 2 + 10 or min(b[0] for b in t) > page.width / 2 - 10 for t in found)
+            side, every = -1, words
+            for boxes in sorted(found, key=lambda t: (spread and min(b[0] for b in t) > half - 10, min(b[1] for b in t))):
+                if spread and side != (min(b[0] for b in boxes) > half - 10):
+                    side, low = min(b[0] for b in boxes) > half - 10, 0
+                    words = [w for w in every if (w["x0"] > half - 5) == side]
                 top, lines = min(b[1] for b in boxes), {}
                 for w in words:
                     if low <= w["top"] < top - 1:
@@ -213,7 +219,7 @@ TAKE = re.compile(r"(?:(?<!선)(?<!선\s)택|선택(?=\s*[(（]?\s*\d+\s*과목)
 VAGUE = re.compile(r"(?<!선)(?<!선\s)택\s*\d+\s*(?:이상|이내|[~∼～/]|-\s*\d|또는)|(?<!선)(?<!선\s)택\s*(?=$|[^\d\s(（])")
 CROSS = re.compile(r"\(?\s*(?:학기)?\s*(?:별)?\s*(?:교차|교체|교환|순환)\s*(?:이수|편성|수강)?\s*↔?\s*\)?|↔")
 SUMS = re.compile(r"소계|합계|총계|총이수|^계$|이수학점|편성학점|체험활동|동아리|자율.?자치|진로활동|과목수|교과계|총합|학점계|학점수|봉사활동")
-AWAY = re.compile(r"공유캠퍼스|온라인 ?학교|[(（][가-힣a-z]*(?:온|on|온라인)[)）]|공동 ?교육|거점|방과후|증배|순증|소인수|희망|추가 ?선택|대학 ?연계")
+AWAY = re.compile(r"공유캠퍼스|온라인 ?학교|[(（][가-힣a-z]*(?:온|on|온라인)[)）]|공동 ?교육|거점|방과후|증배|순증|소인수|희망|추가 ?선택|추가 ?교육과정|대학 ?연계|특색 ?과목")
 
 
 def layout(table):
@@ -340,6 +346,11 @@ def rows_of(table, known, before=None, mode=0):
             pairs = [(FULL.fullmatch(cells[u][4]), {FULL.fullmatch(cells[i][4])[1] for i in (here(y, x) for x in at.values()) if i is not None and FULL.fullmatch(cells[i][4])}) for y in range(start, len(lines)) for u in [here(y, (a + b) / 2)] if u is not None]
             score[(a + b) / 2] = sum(1 for m, seen in pairs if m and len(seen) == 1 and m[1] in seen and float(m[1]) <= 5)
     unit = max(score, key=score.get) if score and max(score.values()) > 3 else before["unit"] if before and at is before["at"] else None
+    if at is not (before or {}).get("at"):  # "1학기 과목 | 2학기 과목"처럼 과목 칸이 둘인 표
+        full = lambda x: sum(1 for y in range(start, len(lines)) if here(y, x) is not None and any(plain(n) in known for n in cut(cells[here(y, x)][4], known)))
+        twin = sorted((a + b) / 2 for a, b, t in head.values() if t in ("1학기", "2학기") and b <= edge and full((a + b) / 2) > 7)
+    else:
+        twin = before["twin"]
     many = next(((a + b) / 2 for a, b, t in head.values() if re.search(r"^(선택|이수|택)?과목수$|^선택수$", t) and b <= edge), None) if at is not (before or {}).get("at") else before["many"]
     joined, words = {}, {}
     together = {0: None, 1: lambda a, b: a[7] and b[6], 2: lambda a, b: a[7] or b[6], 3: lambda a, b: a[8] and a[8] == b[8] and not (FULL.fullmatch(a[4]) and FULL.fullmatch(b[4])), 4: lambda a, b: a[8] and a[8] == b[8]}[mode]
@@ -384,6 +395,8 @@ def rows_of(table, known, before=None, mode=0):
         names = cut(cells[home][4], known) if home in left else []
         if len(names) > 1 and cells[home][2] == len(names) and any(here(cells[home][0], x) != here(cells[home][0] + 1, x) for x in at.values()):  # 과목 칸만 합쳐진 줄들: 줄마다 한 과목씩
             names, home = [names[y - cells[home][0]]], (home, y)
+        if len(twin) == 2:
+            names = names or [n for x in twin if here(y, x) is not None for n in cut(cells[here(y, x)][4], known)]
         if SUMS.search(re.sub(r"\s", "", "".join(names))):
             names = []
         value = {s: " ".join(w for w in words.get(root(i), [cells[i][4]]) if w.strip())[:200].strip() if i is not None else "" for s, i in term.items()}
@@ -395,13 +408,21 @@ def rows_of(table, known, before=None, mode=0):
             if len(nums) >= 4 and len(set(term.values())) >= 5:
                 sums.append((label, nums))
             continue
+        if len(twin) == 2 and all(here(y, x) is not None for x in twin):  # 과목 칸이 "1학기 과목 | 2학기 과목" 둘인 표: 한 줄을 두 줄로 나눕니다
+            u = here(y, unit) if unit else None
+            for k, x in enumerate(twin):
+                own = cells[here(y, x)][4]
+                if cut(own, known):
+                    body.append(dict(names=cut(own, known), home=(here(y, x), k), term=term, value={s: v if s[2] == "12"[k] else "" for s, v in value.items()}, unit=float(FULL.fullmatch(cells[u][4])[1]) if u is not None and FULL.fullmatch(cells[u][4]) else None,
+                                     side=[(i, re.sub(r"\s+", " ", cells[i][4]).strip()) for a, b, i in line if a > edge and i not in term.values() and TAKE.search(cells[i][4])], label=label, mark=None))
+            continue
         side = [i for a, b, i in line if a > edge and not any(a <= x < b for x in at.values()) or a < edge and i != home]
         u = here(y, unit) if unit else None
         count, tall = (cells[here(y, many)][4].strip(), cells[here(y, many)][2]) if many and here(y, many) is not None else ("", 0)
         mark = next((re.sub(r"\s", "", cells[i][4]) for i in left if re.fullmatch(r"\s*(?:학생)?\s*선택\s*(?:군|그룹)?\s*[\dA-Z가-하]{1,2}\s*(?:군|그룹)?\s*", cells[i][4])), here(y, many) if tall > 1 else "") if re.fullmatch(r"\d+", count) else ""
         body.append(dict(names=names, home=home, term=term, value=value, unit=float(FULL.fullmatch(cells[u][4])[1]) if u is not None and FULL.fullmatch(cells[u][4]) else None,
                          side=[(i, re.sub(r"\s+", " ", cells[i][4]).strip()) for i in side if cells[i][4].strip()], label=label, mark=None if mark == "" else (mark, int(count))))
-    return dict(at=at, unit=unit, many=many, wide=wide, body=body, sums=sums)
+    return dict(at=at, unit=unit, many=many, twin=twin, wide=wide, body=body, sums=sums)
 
 
 # ---------- 문서에서 입학 연도별 편제표 찾기 ----------
@@ -483,6 +504,9 @@ def find_plans(items, known, mode):
         begins = lambda body: any(plain(m) in ("공통국어I", "공통국어") for r in body for m in r["names"])
         near = x.get("page", 0) - page < 2  # PDF는 바로 다음 쪽까지만 잇습니다
         page = x.get("page", 0)
+        names = lambda body: [m for r in body for m in r["names"]]
+        if out and not year and len(part["body"]) > 20 and len(set(names(part["body"])) & set(names(out[-1]["body"][-len(part["body"]):]))) > 0.9 * len(set(names(part["body"]))) and [r["value"] for r in part["body"]][:20] == [r["value"] for r in out[-1]["body"][-len(part["body"]):]][:20]:
+            continue  # 같은 표가 한 번 더 나온 문서
         if out and last and near and not year and len(re.sub(r"\s", "", said)) < 60 and not begins(part["body"]):
             stitch(out[-1]["body"], part["body"])
             out[-1]["body"] += part["body"]
@@ -498,8 +522,9 @@ def find_plans(items, known, mode):
 picky = lambda t: len(TAKE.findall(t)) == 1 and len(re.sub(r"\s", "", t)) <= 24 and not re.search(r"필수|이상|최대|최소", t)  # 고르는 수를 적은 옆 칸. 긴 설명은 뺍니다
 
 
-def solve(rows, sem, yearly=False):
-    """한 학기에 이어진 줄들 → ("지정" | "교대" | "그룹" | "까닭", 내용). 까닭은 plan_why.why 의 (종류, 자세한 것)"""
+def solve(rows, sem, way=""):
+    """한 학기에 이어진 줄들 → ("지정" | "교대" | "그룹" | "까닭", 내용). 까닭은 plan_why.why 의 (종류, 자세한 것).
+    way: 같은 표기를 다르게 읽는 방법. year 두 학기 합쳐 적은 고르는 수, each "4(택2)"의 4가 과목마다의 학점, unit 운영 학점을 먼저 믿음"""
     names, texts, homes = [], {}, {r["home"] for r in rows}
     for r in rows:
         texts[r["term"][sem]] = r["value"][sem]
@@ -551,10 +576,14 @@ def solve(rows, sem, yearly=False):
     unit = min(units) if len(units) == 1 else None
     if unit and unit > 5:  # 운영 학점 칸에 묶음 전체의 학점을 적은 표
         unit = unit / n if unit / n in (2, 3, 4, 5) else None
-    if yearly and unit and len(set(nums)) == 1 and n * unit == 2 * nums[0] and nums[0] % unit == 0:  # 고르는 수를 두 학기 합쳐 적은 표
+    if way == "year" and unit and len(set(nums)) == 1 and n * unit == 2 * nums[0] and nums[0] % unit == 0:  # 고르는 수를 두 학기 합쳐 적은 표
         n = int(nums[0] / unit)
     if len(nums) == n > 1 and len(set(nums)) == 1:  # "4 4 4 4"와 택4
         each = {x: nums[0] for x in names}
+    elif way == "unit" and unit:
+        each = {x: unit for x in names}
+    elif len(nums) == 2 and min(nums) * n == max(nums):  # "택2 (4) 8", "6 (3학점, 택2)": 과목마다의 학점과 모두 더한 학점
+        each = {x: min(nums) for x in names}
     elif unit and (not nums or n * unit in nums or unit in nums or sum(nums) == n * unit):
         each = {x: unit for x in names}
     elif len(set(nums)) == 1 and nums[0] / n in units:  # 몇 과목만 운영 학점을 다르게 적은 표
@@ -570,8 +599,8 @@ def solve(rows, sem, yearly=False):
         each = {x: nums[0] / n for x in names}
     elif nums and len(set(nums)) <= 2:
         big = max(nums)
-        big = min(nums) if min(nums) * n == big else big  # "6 (3학점, 택2)"
-        each = {x: big / n if big / n in (2, 3, 4, 5) else big for x in names}
+        whole = big > 5 or (big / n == 1 and n > 1 if way == "each" else big / n in (2, 3, 4, 5))  # 모두 더한 학점인지
+        each = {x: big / n if whole else big for x in names}
     else:
         return "까닭", ("credit", f"택{n}" + (f" · {'/'.join(f'{x:g}' for x in dict.fromkeys(nums))}학점" if nums else ""))
     if n > len(names):
@@ -580,12 +609,26 @@ def solve(rows, sem, yearly=False):
 
 
 def doc_terms(plan):
-    """고르는 수를 학기마다 적은 표로도, 두 학기 합쳐 적은 표로도 읽어 보고 학교가 적은 합계와 더 많이 맞는 쪽"""
-    return max((read_terms(plan, yearly) for yearly in (False, True)), key=lambda x: len(x[1]))
+    """학교가 적은 합계와 가장 많이 맞는 방법으로 읽습니다. 세 학기 넘게 맞는 표에서 어긋난 학기는, 다르게 적은 묶음이 있는지 다른 방법으로 다시 읽어
+    합계와 꼭 같을 때만 그것을 씁니다"""
+    ways = {way: read_terms(plan, way) for way in ("", "year")}
+    first = max(ways, key=lambda w: len(ways[w][1]))
+    out, best, left = ways[first]
+    if 2 < len(best) < 6:
+        for way in ("", "year", "each", "unit", "turn", "all", "twin"):
+            for s in SEMS:
+                told = out[s][5]
+                if s not in best and told and 22 <= told[0] <= 34:
+                    other = ways.setdefault(way, None) or ways.update({way: read_terms(plan, way)}) or ways[way]
+                    t = other[0][s]
+                    if not t[3] and t[4] == told[0]:
+                        out[s], best = (*t[:5], told, t[6]), best | {s}
+    return out, best, left
 
 
-def read_terms(plan, yearly):
-    """편제표 하나 → grid_terms 와 같은 모양 {학기: (지정, 교대, 그룹, 까닭, 읽은 학점, 학교가 적은 학점, 고르는 수를 모르는 묶음)}, 합계가 맞는 학기, 어느 학기에도 들지 못한 과목"""
+def read_terms(plan, way):
+    """편제표 하나 → grid_terms 와 같은 모양 {학기: (지정, 교대, 그룹, 까닭, 읽은 학점, 학교가 적은 학점, 고르는 수를 모르는 묶음)}, 합계가 맞는 학기, 어느 학기에도 들지 못한 과목.
+    way: solve 의 방법과, turn "(3) 택(1)"은 다른 반의 차례, all 희망자 과목도 모두 넣기, twin 맞닿은 똑같은 "택4 12"는 한 묶음"""
     body, stem = [], lambda n: re.sub(r"[\dⅠⅡⅢI\s]+$", "", n)
     first = next((k for k, r in enumerate(plan["body"]) if any(TAKE.search(v) for v in r["value"].values()) or any(picky(t) for _, t in r["side"])), 0)  # 여기부터 선택 과목
     for k, r in enumerate(plan["body"]):
@@ -601,7 +644,7 @@ def read_terms(plan, yearly):
             if len(on) == 2 and len(r["names"]) == 1 and 0 <= j < len(body) and len(body[j]["names"]) == 1 and "↔" not in body[j]["names"][0] and all(FULL.fullmatch(body[j]["value"][s]) for s in on):
                 body[j] = dict(body[j], names=["↔".join([r["names"][0], body[j]["names"][0]][::step])])
                 body[i] = dict(r, names=[], value={s: "" for s in SEMS})
-    away = lambda r: bool(AWAY.search(" ".join([r["label"], *r["names"], *(t for _, t in r["side"])])))
+    away = lambda r: way != "all" and bool(AWAY.search(" ".join([r["label"], *r["names"], *(t for _, t in r["side"])])))
     out, used = {}, set()
     for sem in SEMS:
         on = [r for r in body if re.search(r"\d|택", r["value"][sem])]
@@ -623,13 +666,19 @@ def read_terms(plan, yearly):
                 if only(r["value"][sem]) and find(i) not in taken and 0 <= j < len(on) and where[id(on[j])] == where[id(r)] + step and bare(j):
                     root[find(j)] = find(i)
                     taken.add(find(i))
+        if way == "twin":
+            for i in range(len(on) - 1):
+                if TAKE.search(on[i]["value"][sem]) and on[i]["value"][sem] == on[i + 1]["value"][sem] and where[id(on[i + 1])] == where[id(on[i])] + 1:
+                    root[find(i + 1)] = find(i)
         group = {}
         for i, r in enumerate(on):
             group.setdefault(find(i), []).append(r)
         fix, spare, groups, extra, cross, bad, lost = [], [], [], [], [], None, []
         for rows in group.values():
             real = [r for r in rows if not away(r)]
-            kind, what = solve(real or rows, sem, yearly)
+            if way == "turn" and len(rows) > 1 and all(TAKE.search(r["value"][sem]) and re.search(r"[(（]\s*\d+\s*[)）]", TAKE.sub("", r["value"][sem]) if "(" not in TAKE.search(r["value"][sem])[0] else r["value"][sem]) and len(re.findall(r"\d+", r["value"][sem])) == 2 for r in rows):
+                continue
+            kind, what = solve(real or rows, sem, way)
             if all(SPARE.fullmatch(r["value"][sem]) for r in rows) and len({n for r in rows for n in r["names"]}) > 1:  # "(3)"만 적힌 묶음은 다른 반의 차례
                 continue
             if kind == "교차":

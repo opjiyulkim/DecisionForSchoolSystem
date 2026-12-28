@@ -81,16 +81,27 @@ def text_in(words, x0, y0, x1, y1):
 
 
 def pdf_table(words, edges, box):
-    """학년 | 학기 | 지정 과목 | 선택 과목 | 택 N 으로 된 표만 읽습니다. 다른 표면 None"""
+    """표 하나를 읽습니다. 한 표 안에 머리글("구분 | 학교 지정 과목 | 학생 선택 과목")이 다시 나와 제대로 읽지 못한 표는 머리글마다 나눠 읽습니다.
+    국제 바칼로레아(IB) 과정은 뺍니다"""
     x0, top, x1, bottom = box
-    # 한 표 안에 머리글("구분 | 학교 지정 과목 | 학생 선택 과목")이 다시 나오면 머리글마다 나눠 읽습니다. 국제 바칼로레아(IB) 과정은 뺍니다
+    whole = one_table(words, edges, box)
+    terms = lambda rows: len({r[0] for r in tidy_rows([list(r) for r in rows or []])})
     again = [w for w in words if re.match("구분", w["text"]) and w["x0"] < x0 + 80 and top + 20 < w["top"] < bottom and any(v["text"] == "지정" and abs(v["top"] - w["top"]) < 12 for v in words)]
-    if again and (len(again) > 1 or bottom - again[0]["top"] > 80):
-        marks, parts = [w["top"] - 4 for w in again] + [bottom], []
-        for w, a, b in zip(again, marks, marks[1:]):
-            if "IB" not in w["text"]:
-                parts += pdf_table([v for v in words if a <= v["top"] < b], [e for e in edges if a - 3 <= e["top"] and e["bottom"] <= b + 12], (x0, a, x1, min(b + 8, bottom))) or []
-        return parts or None
+    if terms(whole) > 3:
+        return whole
+    whole = max(whole, one_table(words, edges, box, True), key=terms)
+    if terms(whole) > 3 or not again:
+        return whole
+    marks, parts = [w["top"] - 4 for w in again] + [bottom], []
+    for w, a, b in zip(again, marks, marks[1:]):
+        if "IB" not in w["text"]:
+            parts += one_table([v for v in words if a <= v["top"] < b], [e for e in edges if a - 3 <= e["top"] and e["bottom"] <= b + 12], (x0, a, x1, min(b + 8, bottom))) or []
+    return parts if terms(parts) > terms(whole) else whole
+
+
+def one_table(words, edges, box, short=False):
+    """학년 | 학기 | 지정 과목 | 선택 과목 | 택 N 으로 된 표만 읽습니다. 다른 표면 None. short: 3학년 2학기 아래에 더 적은 줄은 떼고 봅니다"""
+    x0, top, x1, bottom = box
     if bottom - top < 40 or not re.search(r"[123]학년|학년\D*[123]|^구분\D*[23]", left := text_in(words, x0 - 2, top, x0 + 32, bottom).replace(" ", "")) or "과목" in left:
         return None
     inside = [e for e in edges if e["top"] >= top - 3 and e["bottom"] <= bottom + 3]
@@ -101,7 +112,7 @@ def pdf_table(words, edges, box):
     label = [w["bottom"] for w in words if re.fullmatch(r"[12]?학기", w["text"]) and w["x0"] < x0 + 80 and top < w["top"] < bottom]
     wide = lambda y: sum(e["x1"] - e["x0"] for e in flat if abs(e["top"] - y) <= 2) >= 0.9 * (x1 - x0)
     floor = next((y for y in ys if label and y > max(label) and wide(y)), bottom)
-    if bottom - floor > 40:  # 3학년 2학기 아래에 학과별 전공 과목을 더 적은 표
+    if short and bottom - floor > 40:  # 3학년 2학기 아래에 학과별 전공 과목을 더 적은 표
         bottom = floor
         flat, tall = [e for e in flat if e["top"] <= bottom + 3], [e for e in tall if e["top"] < bottom]
     head = [w["bottom"] for w in words if w["text"] == "구분" and top - 2 <= w["top"] <= bottom and w["x0"] < x0 + 80]

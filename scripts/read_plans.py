@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""교육청에 올라온 학교별 교육과정 편성표(경기 PDF, 전북·인천 엑셀)를 읽어 data/plans.csv 로 정리합니다.
+"""교육청에 올라온 학교별 교육과정 편성표를 읽어 data/plans.csv 로 정리합니다.
+경기(PDF), 전북·인천(엑셀)은 이 파일에서, 서울·대구·광주·경남(PDF)은 plan_grid.py, 부산(웹 표)은 plan_web.py 로 읽습니다.
 
 사용법: pip install pdfplumber openpyxl
         python3 scripts/fetch_plans.py <폴더>     # 원본 내려받기 (레포에는 넣지 않습니다)
@@ -11,6 +12,10 @@ import csv, json, re, sys, unicodedata, warnings
 from collections import Counter, defaultdict
 from multiprocessing import Pool
 from pathlib import Path
+
+from plan_grid import grid_terms, read_grid
+from plan_said import conditions, lexicon, unwrap
+from plan_web import busan_terms, read_busan
 
 ROOT = Path(__file__).resolve().parent.parent
 SEMS = ["1-1", "1-2", "2-1", "2-2", "3-1", "3-2"]
@@ -24,6 +29,19 @@ MIXED = re.compile(r"종합고(?!등)|보통과(?![목정])|일반계(?!고등)|
 OLD = {"화법과작문", "언어와매체", "미적분", "생활과윤리", "세계지리", "한국지리", "동아시아사", "정치와법", "물리학II", "화학II", "생명과학II", "지구과학II"}
 squash = lambda s: re.sub(r"\s+", " ", str(s or "")).strip()
 plain = lambda s: unicodedata.normalize("NFKC", re.sub(r"[\s·・ㆍᆞ‧∙•․･.,]", "", s)).upper()
+
+
+def kept(folder, area, read, pool, chunk=4):
+    """원본에서 읽은 칸을 <지역>-cells.json 에 남겨 두고, 새로 받은 파일만 더 읽습니다"""
+    saved = folder / f"{area}-cells.json"
+    cells = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else {}
+    for name, found in pool.imap_unordered(read, [p for p in sorted((folder / area).glob("*")) if p.stem not in cells], chunk):
+        cells[name] = found
+    saved.write_text(json.dumps(cells, ensure_ascii=False), encoding="utf-8")
+    return cells
+
+
+listed = lambda folder, area: json.loads((folder / f"{area}-list.json").read_text(encoding="utf-8")) if (folder / f"{area}-list.json").exists() else []
 
 
 # ---------- 경기: PDF 표의 선 자리를 보고 칸을 나눕니다 ----------
@@ -201,13 +219,8 @@ def tidy_rows(rows):
 
 
 def gyeonggi(folder, pool):
-    saved = folder / "gg-cells.json"  # PDF를 읽는 데 1분쯤 걸려서 읽은 칸을 남겨 둡니다
-    cells = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else {}
-    todo = [p for p in sorted((folder / "gg").glob("*.pdf")) if p.stem not in cells]
-    for name, found in pool.imap_unordered(read_pdf, todo, 8):
-        cells[name] = found
-    saved.write_text(json.dumps(cells, ensure_ascii=False), encoding="utf-8")
-    for f in json.loads((folder / "gg-list.json").read_text(encoding="utf-8")):
+    cells = kept(folder, "gg", read_pdf, pool, 8)
+    for f in listed(folder, "gg"):
         if f["id"] not in cells:
             continue
         found, terms = cells[f["id"]], {}
@@ -239,14 +252,10 @@ def read_xlsx(path):
 
 
 def jeonbuk(folder, pool):
-    saved = folder / "jb-cells.json"
-    cells = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else {}
-    for name, sheets in pool.imap_unordered(read_xlsx, [p for p in sorted((folder / "jb").glob("*.xlsx")) if p.stem not in cells], 4):
-        cells[name] = sheets
-    saved.write_text(json.dumps(cells, ensure_ascii=False), encoding="utf-8")
+    cells = kept(folder, "jb", read_xlsx, pool)
     number = lambda s: float(s) if re.fullmatch(r"\d+(\.\d+)?", s) else 0.0
     newest = {}  # 해마다 새 파일이 올라오므로 같은 입학 연도는 가장 최근 것
-    for f in json.loads((folder / "jb-list.json").read_text(encoding="utf-8")):
+    for f in listed(folder, "jb"):
         for year in cells.get(f["id"], {}):
             if f["year"] >= newest.get((f["name"], year), {"year": ""})["year"]:
                 newest[f["name"], year] = f
@@ -345,13 +354,9 @@ def incheon_terms(table):
 
 
 def incheon(folder, pool):
-    saved = folder / "ic-cells.json"
-    cells = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else {}
-    for name, sheets in pool.imap_unordered(read_incheon, [p for p in sorted((folder / "ic").glob("*.xlsx")) if p.stem not in cells], 4):
-        cells[name] = sheets
-    saved.write_text(json.dumps(cells, ensure_ascii=False), encoding="utf-8")
+    cells = kept(folder, "ic", read_incheon, pool)
     newest, count = {}, Counter()  # 같은 입학 연도는 가장 최근 해의 파일을, 과정마다 표가 다르면 일반 과정의 표를 씁니다
-    for f in json.loads((folder / "ic-list.json").read_text(encoding="utf-8")):
+    for f in listed(folder, "ic"):
         count[f["name"], f["year"]] += 1
         for year in cells.get(f["id"], {}):
             old = newest.get((f["name"], year))
@@ -360,6 +365,61 @@ def incheon(folder, pool):
     for (school, year), f in sorted(newest.items()):
         terms, same = incheon_terms(cells[f["id"]][year])
         yield "인천광역시", school, year, f["id"], terms, count[school, f["year"]] > 1, True, same
+
+
+# ---------- 서울·대구·광주·경남: 과목이 한 줄씩 적힌 PDF, 부산: 웹 표 ----------
+SAID = {}  # {원본 파일 번호: (지역, 학교가 표 옆이나 아래에 적은 글)}
+GRIDS = {"sl": "서울특별시", "dg": "대구광역시", "gj": "광주", "gn": "경상남도"}
+
+
+def swapped(found):
+    """"음악 2 [2] / 미술 [2] 2"처럼 반마다 순서를 바꿔 듣는 두 과목을 두 학기 모두 "음악↔미술"로 적습니다"""
+    out = {sem: [list(t[0]), list(t[2])] for sem, t in found.items()}
+    for g in "123":
+        a, b = found.get(f"{g}-1"), found.get(f"{g}-2")
+        if a and b:
+            rest = [x for x in a[1] if x in b[0]]  # 1학기에 [2]로 적힌, 2학기에 듣는 과목
+            for x in [x for x in b[1] if x in a[0]]:
+                y = next((y for y in rest if y[1] == x[1]), None)
+                if y:
+                    rest.remove(y)
+                    for sem, z in ((f"{g}-1", x), (f"{g}-2", y)):
+                        out[sem][0][out[sem][0].index(z)] = (f"{x[0]}↔{y[0]}", x[1])
+    return {sem: found[sem][3] or tuple(t) for sem, t in out.items()}
+
+
+def grids(folder, pool):
+    for area, region in GRIDS.items():
+        rows, cells = listed(folder, area), kept(folder, area, read_grid, pool, 2) if listed(folder, area) else {}
+        count = Counter((f["name"], f["year"]) for f in rows)
+        for f in rows:
+            table = cells.get(f["id"])
+            if not table or not table["terms"] or f.get("kind", "일반과정") != "일반과정":  # 과학중점처럼 과정마다 파일이 따로면 일반 과정만
+                continue
+            for r in table["rows"]:
+                for c in r["cells"]:
+                    c[2] = tuple(c[2]) if c[2] else None
+            courses = list(dict.fromkeys(t[1] for t in table["terms"]))
+            found, same, left = grid_terms(table, next((c for c in courses if "일반" in c), courses[0]))
+            if len(left) > 2:
+                print("뺌", f["name"], f["year"], f["id"], "묶음에 들지 못한 과목", left[:6])
+                continue
+            same = {s for s in same if 22 <= found[s][4] <= 34}  # 학점을 다른 학기 칸에 적은 표는 합계도 함께 틀어집니다
+            year = re.findall(r"(20\d\d)(?:학년도|년도|년)?(?:신입생|입학|\S{2,14}고등학교입학)", table["title"])
+            SAID[f["id"]] = (area, table["said"])
+            yield region, f["name"], f["year"], f["id"], swapped(found), len(table["terms"]) > 6 or count[f["name"], f["year"]] > 1, not year or f["year"] in year, same
+
+
+def busan(folder, pool):
+    rows, cells = listed(folder, "bs"), kept(folder, "bs", read_busan, pool) if listed(folder, "bs") else {}
+    chosen, count = {}, Counter((f["name"], f["year"]) for f in rows)
+    for f in rows:  # 과정이 여럿이면 일반 과정
+        if (f["name"], f["year"]) not in chosen or re.search("일반|통합|공통", f["kind"]):
+            chosen.setdefault((f["name"], f["year"]), f) if not re.search("일반|통합|공통", f["kind"]) else chosen.update({(f["name"], f["year"]): f})
+    for (school, year), f in chosen.items():
+        found = busan_terms(cells[f["id"]])
+        SAID[f["id"]] = ("bs", [cells[f["id"]]["remark"]])
+        yield "부산광역시", school, year, f["id"], swapped(found), count[school, year] > 1, True, {s for s, t in found.items() if not t[3] and (t[0] or t[2])}
 
 
 # ---------- 확인하고 쓰기 ----------
@@ -401,6 +461,10 @@ def settled(sem, totals):
     return full([s for s in SEMS if s[0] == sem[0]], 58) or full(SEMS[2:], 116) or full(SEMS, 174)
 
 
+OFFICE = {"광주": "전남광주통합특별시교육청(광주)"}  # 교육청 이름이 "지역 + 교육청"이 아닌 곳
+ALIAS = {"건대부고": "건국대학교사범대학부속고등학교", "단대부고": "단국대학교사범대학부속고등학교", "동대부고": "동국대학교사범대학부속고등학교", "동대부여고": "동국대학교사범대학부속여자고등학교",
+         "상명대부여고": "상명대학교사범대학부속여자고등학교", "서울사대부고": "서울대학교사범대학부설고등학교", "이화부고": "이화여자대학교사범대학부속이화금란고등학교", "중대부고": "중앙대학교사범대학부속고등학교",
+         "홍대부고": "홍익대학교사범대학부속고등학교", "홍대부여고": "홍익대학교사범대학부속여자고등학교", "부산사범대학부설고등학교": "부산대학교사범대학부설고등학교"}
 SHORT = [(r"여고$", "여자고등학교"), (r"외고$", "외국어고등학교"), (r"예고$", "예술고등학교"), (r"공고$", "공업고등학교"),
          (r"외대부설고$", "외국어대학교부설고등학교"), (r"동대사대", "동국대학교사범대학"), (r"고$", "고등학교")]
 
@@ -411,16 +475,17 @@ def main(folder):
     schools = {(r[0], re.sub(r"\s", "", r[1])): r for r in neis}  # 교육청과 이름. 소재지는 "인천"처럼 줄여 적은 곳이 있습니다
 
     def find(region, name):
-        name = re.sub(r"\s", "", name)
+        name, office = re.sub(r"\s", "", name), OFFICE.get(region, region + "교육청")
+        name = ALIAS.get(name, name)
         for a, b in [("^", ""), *SHORT]:
             name = re.sub(a, b, name)
-            if (region + "교육청", name) in schools:
-                return schools[region + "교육청", name]
+            if (office, name) in schools:
+                return schools[office, name]
 
     why, out, count, many = Counter(), [], Counter(), set()
     with Pool() as pool:
         # same: 표에 적힌 학점 합계와 똑같이 읽은 학기. 합계가 적혀 있지 않은 지역은 None
-        for region, name, year, source, terms, mixed, titled, same in [*gyeonggi(folder, pool), *jeonbuk(folder, pool), *incheon(folder, pool)]:
+        for region, name, year, source, terms, mixed, titled, same in [*gyeonggi(folder, pool), *jeonbuk(folder, pool), *incheon(folder, pool), *grids(folder, pool), *busan(folder, pool)]:
             school = find(region, name)
             if year not in YEARS or not school or school[4] not in ("일반고", "자율고"):  # 특성화고·특목고는 학과마다 표가 달라 넣지 않습니다
                 why[f"{region}: " + ("앱에 없는 학교" if not school else "특성화고·특목고" if year in YEARS else "다른 입학 연도")] += 1
@@ -441,7 +506,12 @@ def main(folder):
                 if not bad and sem[0] == "2":  # 나이스 시간표와 견주어 거의 다른 표면 넣지 않습니다
                     seen = {plain(re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", s)) for s in school[7 if sem == "2-1" else 8].split("|")}
                     mine = [plain(n) for n, _ in t[0] + [x for _, g in t[1] for x in g]]
-                    if len(seen) >= 10 and sum(any(x.startswith(n) for x in seen) for n in mine) < len(mine) * 0.5:  # "경제A경제"처럼 반이 붙은 이름이 있습니다
+                    if region == "부산광역시":  # 열 수 있는 과목을 모두 적은 표라서, 시간표의 과목이 표에 들어 있는지 거꾸로 봅니다
+                        mine = [plain(p) for n in mine for p in n.split("↔")]
+                        few = sum(any(x.startswith(n) for n in mine) for x in seen) < len(seen) * 0.5
+                    else:
+                        few = sum(any(x.startswith(n) for x in seen) for n in mine) < len(mine) * 0.5  # "경제A경제"처럼 반이 붙은 이름이 있습니다
+                    if len(seen) >= 10 and few:
                         bad, broken = "시간표와 많이 다름", broken + 1
                 if not bad and (sem not in same if same is not None else not settled(sem, totals)):
                     bad = "학점 합계가 맞지 않음"
@@ -462,6 +532,16 @@ def main(folder):
     out.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4]))
     with open(ROOT / "data" / "plans.csv", "w", encoding="utf-8-sig", newline="") as f:
         csv.writer(f, lineterminator="\n").writerows([["지역", "학교", "학교 코드", "입학 연도", "학기", "지정 과목", "선택 그룹(고르는 수:과목)", "학점", "원본 파일 번호", "학과·과정이 여럿"], *out])
+    # 학교가 적은 고르는 조건. 대구는 비고 칸이 좁아 끊긴 낱말을 다른 학교 글을 보고 잇습니다
+    words, rows = lexicon([t for area, l in SAID.values() for t in l for t in (t.split("\n") if area == "dg" else [t])]), []
+    for source, school, year in sorted({(r[8], r[1], r[3]) for r in out if r[8] in SAID}, key=lambda x: (x[1], x[2])):
+        area, l = SAID[source]
+        note = conditions([unwrap(t, words) if area == "dg" else t for t in l])
+        if note:
+            rows.append([source, school, year, note])
+    with open(ROOT / "data" / "plan_said.csv", "w", encoding="utf-8", newline="") as f:
+        csv.writer(f, lineterminator="\n").writerows([["원본 파일 번호", "학교", "입학 연도", "학교가 적은 조건 (원문에서 추림)"], *rows])
+    print("조건을 옮긴 표", len(rows))
     print("쓴 줄", len(out), "| 학교", len({r[2] for r in out}), "| 학과·과정이 여럿인 학교", len({r[1] for r in out if r[-1]}), sorted({r[1] for r in out if r[-1]}))
     for k, v in sorted(count.items()):
         print("  ", *k, v)

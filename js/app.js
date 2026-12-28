@@ -266,21 +266,28 @@ const links = (names) => names.map((n) => `<button type="button" class="link" da
 const planName = () => (now ? `${now.years.join("·")}년 입학생 편제표` : "");
 
 // ---------- 학교 편제표 ----------
-/** 편제표가 들어 있는 시도: 원본 주소, 편제표를 받은 교육청, 파일 종류 */
-const SOURCES = {
-  경기: { url: (f) => `https://more.goe.go.kr/hagjeomje/module/upload/file/fileDown.do?atchFileId=${f}&fileSn=0`, from: "경기도교육청", kind: "PDF" },
-  인천: { url: (f) => `https://ice-curriculum.kr/hs/school/curriculum/excel/${f}`, from: "인천광역시교육청", kind: "엑셀" },
-  전북: { url: (f) => `https://www.jbecredit.kr/school/curriculum/excel/${f}`, from: "전북특별자치도교육청", kind: "엑셀" },
-};
-const AREAS = Object.keys(SOURCES).join("·");
-const sourceOf = (file) => { const s = SOURCES[offer.region.slice(0, 2)]; return { ...s, url: s.url(file) }; };
-const original = (year, label) => { const s = sourceOf(plans[st.school][year].f); return `<a class="link" href="${s.url}" target="_blank" rel="noopener">${label}(${s.kind})</a>`; };
+/** 편제표가 들어 있는 지역: 소재지의 첫머리, 부르는 이름, 편제표가 올라오는 곳, 편제표를 받은 교육청, 원본의 종류와 주소.
+ *  대구와 경남은 파일로 바로 가는 주소가 없어 학교를 고르는 화면(home)으로 잇습니다. wide: 열 수 있는 과목을 모두 적은 표 */
+const SOURCES = [
+  { at: "서울", name: "서울", home: ["서울고교학점제지원센터", "https://seoulhsc.sen.go.kr/fus/MI000000000000000062/hscredit/highSchool.do"], from: "서울특별시교육청", kind: "PDF", url: (f) => { const [id, seq, alias] = f.split("-"); return `https://seoulhsc.sen.go.kr/fus/file/down0010f.do?attach_file_id=${id}&file_seq=${seq}&alias_name=${alias}&menuFlag=highUniv`; } },
+  { at: "부산", name: "부산", home: ["부산고교학점제 지원센터", "https://home.pen.go.kr/hscredit/ad/hs/currList.do?mi=17418"], from: "부산광역시교육청", kind: "웹 표", wide: true, url: (f, year) => { const [school, part] = f.split("_"); return `https://home.pen.go.kr/hscredit/ad/hs/currList.do?mi=17418&fdChasu=1&fdWorkYear=${year}&fdSchoolCode=${school}&fdPartCode=${part}`; } },
+  { at: "대구", name: "대구", home: ["대구 고교학점제지원센터", "https://www.dge.go.kr/hakjeom/ec/view/selectSchlList.do?mi=10510"], from: "대구광역시교육청", kind: "학교를 고르면 PDF", },
+  { at: "인천", name: "인천", home: ["인천 교육과정편성표 작성시스템", "https://ice-curriculum.kr/hs/school/curriculum/list"], from: "인천광역시교육청", kind: "엑셀", url: (f) => `https://ice-curriculum.kr/hs/school/curriculum/excel/${f}` },
+  { at: "전남광주", name: "광주", home: ["광주 교육과정 편성표 게시판", "https://cic.jge.go.kr/xboard/board.php?tbnum=60"], from: "전남광주통합특별시교육청", kind: "게시글", url: (f) => { const [board, post] = f.split("-"); return `https://cic.jge.go.kr/xboard/board.php?mode=view&number=${post}&tbnum=${board}`; } },
+  { at: "경기", name: "경기", home: ["경기고교학점제 지원센터", "https://more.goe.go.kr/hagjeomje/subList/30300002494"], from: "경기도교육청", kind: "PDF", url: (f) => `https://more.goe.go.kr/hagjeomje/module/upload/file/fileDown.do?atchFileId=${f}&fileSn=0` },
+  { at: "전북", name: "전북", home: ["전북 고교학점제 지원시스템", "https://www.jbecredit.kr/school/curriculum/list"], from: "전북특별자치도교육청", kind: "엑셀", url: (f) => `https://www.jbecredit.kr/school/curriculum/excel/${f}` },
+  { at: "경상남도", name: "경남", home: ["경남 고교학점제", "https://www.gne.go.kr/h-creditsystem/education/schul/BD_selectSchulBbsMap.do"], from: "경상남도교육청", kind: "학교를 고르면 PDF", },
+];
+const AREAS = SOURCES.map((s) => s.name).join("·");
+const sourceOf = (file, year) => { const s = SOURCES.find((x) => offer.region.startsWith(x.at)); return { ...s, url: s.url ? s.url(file, year) : s.home[1] }; };
+const original = (year, label) => { const s = sourceOf(plans[st.school][year].f, year); return `<a class="link" href="${s.url}" target="_blank" rel="noopener">${label}(${s.kind})</a>`; };
 
 /** 편제표를 불러오기 전과 후에 똑같이 알려 줄 것 */
 const planNotes = (p, lack) => [
   lack.length && `${say(lack)}는 표를 확실히 읽지 못해서 비워 뒀어요. 원본을 보고 직접 넣어 주세요.`,
   p.swap.length && `${p.swap.map((x) => x.join("↔")).join(", ")}${E.josa(p.swap.at(-1).at(-1), "은/는").slice(-1)} 반마다 학기가 바뀔 수 있어서 한 학기에 하나씩 넣었어요.`,
   p.note && `학교가 표에 덧붙인 조건: ${p.note}`,
+  sourceOf("").wide && "열 수 있는 과목을 모두 적은 표예요. 신청한 학생이 적은 과목은 열리지 않을 수 있어요.",
   p.many && "학과나 과정마다 편제표가 다른 학교예요. 여기에는 보통과(일반 과정) 표만 있으니, 다른 학과라면 원본을 보고 직접 넣어 주세요.",
 ].filter(Boolean);
 
@@ -886,14 +893,14 @@ function notes() {
   $("#notes").innerHTML = `<h2>꼭 확인하세요</h2><ul>
     <li>개설 과목은 ${model.year}학년도 2학년 시간표에서 4월과 10월 각 2주를 뽑은 것이에요. 빠진 과목이 있을 수 있고, 내년 편제는 달라질 수 있어요. 최종 선택은 학교 편제표와 선생님 안내를 따르세요.</li>
     <li>3학년 과목은 시간표로 확인할 수 없어요. 2022 개정 교육과정으로 배우는 3학년은 2027년에 처음 생겨요. 학교 편제표를 불러오거나, 없으면 직접 넣어 주세요.</li>
-    <li>불러온 학교 편제표는 학교가 교육청에 낸 계획이에요. 실제로 열리는 과목과 고르는 수는 바뀔 수 있고 잘못 읽은 곳이 있을 수 있으니 원본과 견주어 보세요. 지금은 경기도, 인천광역시, 전북특별자치도의 일반고와 자율고 것만 있어요.</li>
+    <li>불러온 학교 편제표는 학교가 교육청에 낸 계획이에요. 실제로 열리는 과목과 고르는 수는 바뀔 수 있고 잘못 읽은 곳이 있을 수 있으니 원본과 견주어 보세요. 지금은 ${AREAS}의 일반고와 자율고 것만 있어요.</li>
     <li>학교가 정한 필수 과목인지, 몇 과목을 고르는지는 시간표에 나오지 않아요. 학기마다 "선택 그룹 만들기"에서 넣으면 추천이 그 수에 맞춰져요.</li>
     <li>대학 권장과목은 2028학년도 기준이에요. 2027년에 입학하는 학생은 2030학년도 대입을 치르므로 바뀔 수 있어요.</li>
     <li>앞 학기에 고를 수 있던 앞 과목을 고르지 않으면(예: 생명과학 없이 세포와 물질대사) 경고하고, 3학년 과목은 고를 수 없게 표시해요. 학교에 따라 들을 수 있는 경우도 있으니 선생님께 확인하세요.</li>
     <li>학교에 없는 과목은 온라인학교나 공동교육과정으로 들을 수 있는지 학교에 물어보세요.</li></ul>
     <details><summary>자료 출처</summary><ul>
     <li>개설 과목: <a href="https://open.neis.go.kr" target="_blank" rel="noopener">나이스 교육정보 개방 포털</a> 고등학교 시간표</li>
-    <li>학교 편제표(2026·2027년 입학생): <a href="https://more.goe.go.kr/hagjeomje/subList/30300002494" target="_blank" rel="noopener">경기도교육청 고교학점제</a>, <a href="https://ice-curriculum.kr/hs/school/curriculum/list" target="_blank" rel="noopener">인천광역시교육청 교육과정편성표 작성시스템</a>, <a href="https://www.jbecredit.kr/school/curriculum/list" target="_blank" rel="noopener">전북특별자치도교육청 고교학점제 지원센터</a></li>
+    <li>학교 편제표(2026·2027년 입학생): ${SOURCES.map((s) => `<a href="${s.home[1]}" target="_blank" rel="noopener">${s.home[0]}</a>`).join(", ")}</li>
     <li>대학별 권장과목: 연세대·고려대·한양대·중앙대·경희대·서울시립대·건국대·동국대·부산대는 대학 안내와 대입정보포털 어디가 자료(대학 카드에 근거 표시), 그 밖의 대학은 아래 안내서</li>
     <li>과목 소개: 서울특별시교육청교육연구정보원 <a href="https://www.data.go.kr/data/15175622/fileData.do" target="_blank" rel="noopener">「과목선택길라잡이 선택과목 안내」</a>(공공데이터포털)</li>
     <li>학과별 관련 과목: 서울특별시교육청교육연구정보원 「2026학년도 입학생을 위한 2022 개정 교육과정 선택 과목 안내서」</li>

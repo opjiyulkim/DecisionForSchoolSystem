@@ -31,7 +31,7 @@ const EDGES = [
 export const COMMON = ["공통국어", "공통수학", "공통영어", "통합사회", "한국사", "통합과학"];
 // 앞 단계를 건너뛰면 실제로 따라가기 어려운 교과. 추천할 때 앞 과목을 함께 끌어옵니다.
 const STRICT = new Set(["수학", "과학", "제2외국어/한문"]);
-// 그 가운데 앞 과목 없이 여는 학교도 있어 막지는 않는 과목. 경기·인천·전북 편성표에서 나머지는 95% 넘게(고급 미적분은 91%) 앞 과목을 먼저 엽니다
+// 그 가운데 앞 과목 없이 여는 학교도 있어 막지는 않는 과목. 학교 편제표에서 나머지는 95% 넘게(고급 미적분은 90%) 앞 과목을 먼저 엽니다. 열 수 있는 과목을 모두 적는 부산은 빼고 셉니다
 const LOOSE = new Set(["경제 수학", "인공지능 수학", "실용 통계", "한문 고전 읽기"]);
 
 export const SCIENCE_CAREER = ["역학과 에너지", "전자기와 양자", "물질과 에너지", "화학 반응의 세계", "세포와 물질대사", "생물의 유전", "지구시스템과학", "행성우주과학"];
@@ -73,7 +73,7 @@ export function createModel(ref, schoolData) {
     ref, all, byName, edges,
     schools: schoolData.schools, year: schoolData.year,
     rank: (n) => rank.get(n) ?? -1, // 과목을 늘 같은 순서로 보여 주기 위한 번호
-    codes: new Map([...all].reverse().map((s) => [subjectCode(s.name), s.name])), // 부호가 겹치면 안내서에 있는 과목이 먼저
+    codes: new Map([...Object.entries(ref.renamed || {}).map(([old, name]) => [subjectCode(old), name]), ...[...all].reverse().map((s) => [subjectCode(s.name), s.name])]), // 부호가 겹치면 안내서에 있는 과목이 먼저, 예전 이름은 맨 나중
     before: (n) => before.get(n) || [],
     after: (n) => after.get(n) || [],
     keys: schoolData.schools.map((s) => [norm(s[0]), norm(s[0] + s[1]), ...nicknames(s[0]).map(norm)]), // 정식 이름, 지역을 붙인 이름, 줄인 이름들
@@ -114,7 +114,7 @@ const census = once((model) => {
 });
 export const openedBy = (model, name) => Object.entries(census(model).at.get(bare(name)) || {}).sort((a, b) => b[1] - a[1]);
 
-/** 경기·인천·전북 편성표에서 과목마다 여는 학교 수와 학년 */
+/** 학교 편제표에서 과목마다 여는 학교 수와 학년 */
 const planCensus = once((plans, model) => {
   const at = new Map();
   for (const years of Object.values(plans)) {
@@ -253,7 +253,7 @@ export const termsOf = (offer, rules, name) =>
   TERMS.filter((t) => (rules?.[t] ? groupOf(rules[t], name) !== null : offer.open(name).includes(t)));
 
 /** 그 과목을 여는 다른 학기. 2학년 시간표와 선택 그룹을 함께 봅니다. 같은 과목을 두 학기에 여는 학교는 드뭅니다
- *  (네 학기가 다 있는 편성표에서 2학년 과목을 3학년에 또 여는 비율 1.4%, 3학년 1학기 과목을 2학기에 또 여는 비율 10%) */
+ *  (네 학기가 다 있는 편제표에서 2학년 과목을 3학년에 또 여는 비율 1.4%, 3학년 1학기 과목을 2학기에 또 여는 비율 12%. 부산은 빼고 셈) */
 export const elsewhere = (offer, rules, name, t) =>
   TERMS.filter((x) => x !== t && (groupOf(rules?.[x], name) !== null || offer.terms(name).includes(x)));
 
@@ -276,7 +276,7 @@ export function barrier(model, offer, plan, rules, name, t, trail = []) {
   }) || "";
 }
 
-/** 시간표가 없는 학기에 넣을 만한 과목을, 경기·인천·전북 편성표에서 그 학기에 많이 여는 순서로 나눕니다.
+/** 시간표가 없는 학기에 넣을 만한 과목을, 다른 학교들의 편제표에서 그 학기에 많이 여는 순서로 나눕니다.
  *  must: 모두 듣게 하는 학교가 많은 과목, usual: 그 학년에 여는 학교가 있는 과목, rare: 거의 열지 않는 과목, hard: 고급 과목 */
 export function usualSubjects(model, t) {
   const grade = TERMS.filter((x) => x[0] === t[0]), rate = (s, x, k = 0) => s.often?.[x]?.[k] || 0, most = (s) => Math.max(...grade.map((x) => rate(s, x)));
@@ -542,6 +542,15 @@ export function autoFill(model, recs, offer, plan, rules = {}) {
     const terms = inGroup(r.name);
     const t = [...terms.filter((x) => order[x] >= floor), ...terms.filter((x) => order[x] === floor - 1)].find((x) => room(x, r.name));
     if (!t) return fail();
+    // 앞 과목과 같은 학기가 되면, 앞 과목을 더 앞 학기로 옮깁니다. 앞 학기에도 여는데 자리가 없으면 담지 않습니다
+    if (STRICT.has(r.subject.group)) for (const p of model.before(r.name).filter((x) => next[t].includes(x))) {
+      const early = inGroup(p).filter((x) => order[x] < order[t]).reverse();
+      if (!early.length) continue;
+      const x = early.find((x) => room(x, p) && model.before(p).every((q) => !at(q) || order[at(q)] <= order[x]));
+      if (!x) return fail();
+      next[t] = next[t].filter((n) => n !== p);
+      next[x].push(p);
+    }
     next[t].push(r.name);
     return true;
   };
@@ -808,7 +817,7 @@ export function decodeState(str, model) {
   const move = [..."pgrhqb"].filter((k) => p.has(k + "3") && !p.has(`${k}3-1`)), third = move.some((k) => "pgr".includes(k)); // 새 항목이 함께 있으면 새 항목을 씁니다
   for (const k of move) p.set(`${k}3-1`, p.get(k + "3"));
   if (p.has("o")) p.set("o", p.get("o").split("|").map((t) => (t === "3" ? "3-1|3-2" : t)).join("|"));
-  const list = (k) => (p.get(k) || "").split("|").filter(Boolean), names = (k) => list(k).filter((n) => !model || model.byName.has(n));
+  const list = (k) => (p.get(k) || "").split("|").filter(Boolean), names = (k) => list(k).map((n) => model?.ref.renamed?.[n] || n).filter((n) => !model || model.byName.has(n));
   const readRule = (text) => {
     const [n, ...set] = (text ?? "").split("|");
     const num = (n || "").split(",").map(Number);

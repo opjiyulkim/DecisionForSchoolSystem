@@ -98,7 +98,7 @@ class Names:
 MAX_GROUPS = 8  # 앱에서 한 학기에 만들 수 있는 그룹 수 (js/engine.js 와 같게)
 
 
-def plans(path, fixes, notes, subjects):
+def plans(path, fixes, notes, said_, subjects):
     """{학교 코드: {입학 연도: {"f": 원본 파일 번호, "t": {학기: [[모두 듣는 과목], [고르는 수, 과목, …], …]}, "swap": [[번갈아 듣는 두 과목], …], "many": 1, "note": 조건}}} 과
     앱에 없던 과목 이름을 돌려줍니다. 과목은 번호로 적습니다. 학기 "1"은 1학년에 다 같이 배우는 과목이고, many는 학과마다 표가 다른 학교,
     note는 학교가 표 옆에 적은 고르는 조건입니다."""
@@ -106,8 +106,10 @@ def plans(path, fixes, notes, subjects):
     shared = {s["name"] for s in subjects if s["type"] == "공통"}
     with open(path, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f))[1:]
-    with open(notes, encoding="utf-8", newline="") as f:
-        note = {(r[0], r[1]): r[3] for r in list(csv.reader(f))[1:]}  # 파일 번호는 시도마다 따로라서 학교 이름과 함께 봅니다
+    note = {}  # 파일 번호는 시도마다 따로라서 학교 이름과 함께 봅니다. 손으로 옮긴 것(notes)이 자동으로 추린 것보다 먼저입니다
+    for p in (said_, notes):
+        with open(p, encoding="utf-8", newline="") as f:
+            note.update({(r[0], r[1]): r[3] for r in list(csv.reader(f))[1:]})
 
     def fixed(text):
         for n in filter(None, text.split("|")):

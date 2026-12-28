@@ -548,8 +548,11 @@ test("다른 학기에 여는 과목을 안다: 2학년 시간표와 선택 그�
   assert.deepEqual([at("물리학", "3-1"), at("전자기와 양자", "3-1"), at("물리학", offer.terms("물리학")[0])], [offer.terms("물리학"), [], []]);
   assert.deepEqual(at("전자기와 양자", "3-2", { "3-1": one("전자기와 양자", "생물의 유전") }), ["3-1"]);
   // 2학년 과목을 3학년에 또 여는 학교는 드물다. 새 지역을 넣어 이 비율이 커지면 3학년 창에서 접어 두는 까닭이 없어진다
+  // 부산은 열 수 있는 과목을 모두 적은 표라서 뺀다
   let two = 0, again = 0;
-  for (const years of Object.values(plans)) {
+  const busan = new Set(m.schools.filter((s) => s[1].startsWith("부산")).map((s) => s[3]));
+  for (const [code, years] of Object.entries(plans)) {
+    if (busan.has(code)) continue;
     const { t } = Object.values(years).at(-1), of = (...terms) => new Set(terms.flatMap((x) => (t[x] ? [...t[x][0], ...t[x].slice(1).flatMap((g) => g.slice(1))] : [])));
     if (!["2-1", "2-2", "3-1", "3-2"].every((x) => t[x])) continue;
     const third = of("3-1", "3-2");
@@ -576,7 +579,7 @@ test("이름을 칠 때 우리 학교나 같은 유형 학교가 여는 과목�
   assert.ok(extra("경기외국어고").includes("국제 경제") && !extra("거창대성고").includes("국제 경제")); // 외고·국제고 계열 과목
   assert.ok(ref.subjects.every((s) => s.type === "공통" || list("거창대성고").includes(s.name)));
   // 어느 학교가 여는지
-  assert.deepEqual([E.openedBy(m, "인공지능 모델링"), E.plannedBy(m, plans, "인공지능 모델링").n, E.plannedBy(m, plans, "인공지능 모델링").grades], [[], 2, ["3"]]);
+  assert.deepEqual([E.openedBy(m, "인공지능 모델링"), E.plannedBy(m, plans, "인공지능 모델링").n, E.plannedBy(m, plans, "인공지능 모델링").grades], [[], 3, ["3"]]);
   assert.equal(E.openedBy(m, "고급 물리학")[0][0], "과학고·영재학교");
   assert.deepEqual(["과학고", "외국어고", "마이스터고"].map((x) => E.schoolType({ name: `가상${x}등학교`, kind: "특목고" })), ["과학고·영재학교", "외고·국제고", "마이스터고 등"]);
 });
@@ -600,7 +603,7 @@ test("모든 학교 편성표: 저장·공유한 뒤에도 그대로이고, 추�
     assert.ok(Object.keys(rules).some((t) => t[0] !== "1"), at);
     for (const [t, r] of Object.entries(rules)) assert.ok(r.n.length <= E.MAX_GROUPS && E.checkRule(r).every((x) => !x) && r.n.every((n, g) => n < E.members(r, g).length), `${at} ${t}`);
     const text = E.encodeState({ school: code, dept: d.name, targets: [], rules });
-    assert.ok(text.length < 1000, `${at} ${text.length}`);
+    assert.ok(text.length < 1500, `${at} ${text.length}`); // 부산은 그룹에 50과목이 넘는 학교가 있습니다
     assert.deepEqual(E.decodeState(text, m).rules, rules, at);
     assert.deepEqual(E.decodeShare(m, E.encodeShare(code, rules)).rules, rules, at);
     const now = E.planNow(m, years, rules);
@@ -657,4 +660,40 @@ test("인천 편제표를 원본과 같은 그룹으로 읽고, 전주 학교의
   for (const q of ["전주여고", "전주고", "전주한일고"]) assert.ok(plans[code(q)]["2027"], q);
   const count = (x) => Object.keys(plans).filter((c) => m.schools.find((s) => s[3] === c)[1].startsWith(x)).length;
   assert.deepEqual(["경기", "인천", "전북"].map((x) => count(x) >= { 경기: 380, 인천: 80, 전북: 85 }[x]), [true, true, true]);
+});
+
+test("서울·대구·광주·부산·경남 편제표를 원본과 같은 그룹으로 읽는다", () => {
+  const at = (q, year) => E.planRules(m, plans[offerOf(q).code][year]), sizes = (r) => (r?.n || []).map((n, g) => `${E.members(r, g).length}중${n}`).sort();
+  // 신림고 원본(PDF): 2학년 1학기 15(택5), 3학년 1학기 18(택6)이 두 쪽에 걸쳐 있음. 공유캠퍼스에서 듣는 미래 사회학 등은 뺀다
+  const sillim = at("신림고", "2026"), s = sillim.rules;
+  assert.deepEqual(["2-1", "2-2", "3-1", "3-2"].map((t) => sizes(s[t])), [["12중5"], ["12중5"], ["15중6"], ["14중6"]]);
+  assert.ok(E.members(s["3-1"], 0).includes("언어생활 탐구") && E.members(s["3-1"], 0).includes("일본 문화") && !("미래 사회학" in s["2-1"].set));
+  assert.ok(E.learned(s).includes("정보") && E.learned(s).includes("논술")); // 1학년에 정보와 논술을 번갈아 배운다
+  assert.match(sillim.note, /국,영,수 교과목에서 최대 5과목/);
+  // 대구: 둘째 쪽 첫 줄의 과목(대구남산고), 조금 다른 색으로 칠한 과목(경명여고), 회색으로 칠한 그룹(계성고)
+  assert.deepEqual(sizes(at("대구남산고", "2027").rules["3-2"]), ["2중1", "6중3"]);
+  assert.ok(["심화 영어", "심화 영어 독해와 작문"].every((n) => typeof E.groupOf(at("경명여고", "2027").rules["3-2"], n) === "number"));
+  assert.ok(E.members(at("계성고", "2027").rules["2-1"], 0).length > 15);
+  // 부산: 고르는 수가 없는 표. 학점 합계와 과목 수로 구한 답이 참고사항의 "4학점 4과목, 3학점 2과목"과 같다
+  const gaya = at("가야고", "2026").rules["2-1"];
+  assert.deepEqual([E.groupOf(gaya, "문학"), E.groupOf(gaya, "물리학")].map((g) => gaya.n[g]), [4, 2]);
+  // 광주는 2027년 입학생 것까지 있다
+  assert.ok(["2026", "2027"].every((y) => at("조선대부고", y).rules["3-1"]));
+  // 편제표가 들어 있는 학교 수
+  const count = (x) => Object.keys(plans).filter((c) => m.schools.find((s) => s[3] === c)[1].startsWith(x)).length;
+  for (const [x, n] of Object.entries({ 서울: 200, 부산: 90, 대구: 65, 전남광주: 48 })) assert.ok(count(x) >= n, `${x} ${count(x)}`);
+});
+
+test("앞 과목과 뒤 과목을 같은 학기에 담지 않게, 앞 과목을 더 앞 학기로 옮긴다", () => {
+  // 충렬고: 미적분Ⅰ은 2학년 1·2학기, 미적분Ⅱ는 2학기에만 연다
+  const offer = offerOf("충렬고"), rules = E.usePlan(m, plans[offer.code], "2026", {}), plan = E.autoFill(m, E.recommend(m, { offer, dept: dept("기계공학과"), rules }), offer, empty(), rules);
+  const where = (n) => E.TERMS.find((t) => plan[t].includes(n) || E.fixedIn(rules, t).includes(n));
+  assert.ok(!where("미적분Ⅱ") || E.TERMS.indexOf(where("미적분Ⅰ")) < E.TERMS.indexOf(where("미적분Ⅱ")), `${where("미적분Ⅰ")} ${where("미적분Ⅱ")}`);
+});
+
+test("표기를 고친 과목은 예전 이름으로 만든 링크에서도 찾는다", () => {
+  const old = Object.entries(ref.renamed);
+  assert.ok(old.length > 10 && old.every(([a, b]) => !m.byName.has(a) && m.byName.has(b) && m.codes.get(E.subjectCode(a)) === b));
+  const [a, b] = old[0], code = offerOf("화명고").code, text = E.encodeState({ school: code, targets: [], plan: { ...empty(), "3-1": [b] } });
+  assert.deepEqual(E.decodeState(text.replace(encodeURIComponent(b).replaceAll("%20", "+"), encodeURIComponent(a).replaceAll("%20", "+")), m).plan["3-1"], [b]);
 });

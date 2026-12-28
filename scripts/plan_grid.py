@@ -47,11 +47,12 @@ def thin(page):
         c = c if isinstance(c, (list, tuple)) else [c]
         if k < len(page.rects) and len(c) in (1, 3) and all(isinstance(v, (int, float)) and v >= 0.97 for v in c):  # 흰 선은 보이지 않습니다
             continue
-        if h <= 2.4 and w > 2 or h <= w + 0.1 <= 2.1:  # 점선은 아주 짧은 선이 이어진 것
+        if h <= 2.4 and w > 2 or max(w, h) <= 2:  # 점선은 아주 짧은 선이 이어진 것
             y, parts = (r["top"] + r["bottom"]) / 2, [(r["x0"], r["x1"])]
             for n, c in big:  # 나중에 그린 네모에 가려져 보이지 않는 선은 뺍니다
                 if k < n and c["top"] + 1.5 < y < c["bottom"] - 1.5 and c["x0"] < r["x1"] and c["x1"] > r["x0"]:
                     parts = [(p, q) for a, b in parts for p, q in ((a, min(b, c["x0"])), (max(a, c["x1"]), b)) if q - p > 0.3]
+            parts = parts if w > 0.3 else [(r["x0"], r["x1"])]
             flat += [(y, *p) for p in parts] if w > 2 else []
             dots += [(p, q, r["top"], r["bottom"]) for p, q in parts] if w <= 2 else []
         elif w <= 2.4 and h > 2:
@@ -218,7 +219,8 @@ SUMS = re.compile(r"소계|합계|총계|총이수|체험활동|동아리활동|
 
 
 def grid_terms(table, course):
-    """{학기: (지정 과목, 순서를 바꿔 듣는 과목, 그룹, 까닭, 읽은 학점, 학교가 적은 학점)}, 두 학점이 같은 학기, 어느 학기에도 들지 못한 과목"""
+    """{학기: (지정 과목, 순서를 바꿔 듣는 과목, 그룹, 까닭, 읽은 학점, 학교가 적은 학점, 고르는 수를 모르는 묶음)}, 두 학점이 같은 학기, 어느 학기에도 들지 못한 과목.
+    까닭은 plan_why.why 의 (종류, 과목, 자세한 것)입니다"""
     cols = {t[0]: k for k, t in enumerate(table["terms"]) if t[1] == course or len(table["terms"]) == 6}
     rows, sums, free = [], [], False
     credit = {}  # 운영 학점 칸이 선택군마다 하나로 합쳐진 표: 선택군에 적힌 학점
@@ -251,7 +253,13 @@ def grid_terms(table, course):
                         r["cells"] = [*r["cells"][:k], c, *r["cells"][k + 1:]]
     out, same = {}, set()
     for sem, k in cols.items():
-        fix, spare, groups, extra, bad, done = [], [], [], [], "", set()
+        fix, spare, groups, extra, bad, done, lost = [], [], [], [], None, set(), []
+
+        def unclear(kind, js, detail=""):
+            nonlocal bad
+            names = list(dict.fromkeys(rows[j]["name"] for j in sorted(js)))
+            bad = bad or (kind, names, re.sub(r"\s+", " ", detail).strip()[:24])
+            lost.append((0, [(n, None) for n in names]))
         cell = lambda j: rows[j]["cells"][k]
         block = lambda j: rows[j]["keys"][-2] if len(rows[j]["keys"]) > 1 else 0
         tinted = lambda j: not blank(cell(j)[2])
@@ -261,7 +269,7 @@ def grid_terms(table, course):
                 continue
             wide = {j for j in range(len(rows)) if cell(j)[0] == seg}
             if VAGUE.search(said) or len(TAKE.findall(said)) != 1:
-                bad = bad or "고르는 수가 하나로 정해지지 않음"
+                unclear("many", wide, said)
                 done |= wide
                 continue
             if tinted(i):  # 색칠된 칸: 같은 선택군에서 색칠된 줄. 색이 조금 다른 줄도 있어, 다른 묶음("택"이 적힌 칸)의 색만 뺍니다
@@ -294,7 +302,7 @@ def grid_terms(table, course):
             if not parts and len(credit) == 1 and min(credit) / take in (1, 2, 3, 4, 5):  # 몇 과목의 운영 학점을 다르게 적은 표. 학점은 학기 합계로 확인합니다
                 parts = [(take, [(rows[j]["name"], min(credit) / take) for j in sorted(wide)])]
             if not parts:
-                bad = bad or f"그룹의 학점이 맞지 않음: 택{take} {sorted(credit)} {sorted(unit)}"
+                unclear("credit", wide, f"택{take}" + (f" · {'/'.join(f'{x:g}' for x in sorted(credit))}학점" if credit else ""))
             elif not swap:
                 groups += parts
         for b in units:
@@ -306,7 +314,7 @@ def grid_terms(table, course):
                 if set(many) == {float(rows[j]["unit"]) for j in js}:
                     groups += [(n, [(rows[j]["name"], u) for j in js if float(rows[j]["unit"]) == u]) for u, n in sorted(many.items())]
                 else:
-                    bad = bad or f"선택군의 학점이 섞여 있음: {dict(many)}"
+                    unclear("credit", js, " · ".join(f"{u:g}학점 {n}과목" for u, n in sorted(many.items())))
                 done.update(js)
         for i, r in enumerate(rows):
             seg, said, _ = cell(i)
@@ -324,13 +332,13 @@ def grid_terms(table, course):
             if len(wide) > 1 and FULL.fullmatch(said) and len(unit) == 1 and min(unit) and float(said) / min(unit) in range(1, len(wide)):  # "택"을 적지 않은 그룹. 학점은 학기 합계로 확인합니다
                 groups.append((int(float(said) / min(unit)), [(rows[j]["name"], *unit) for j in wide]))
             elif len(wide) > 1 or r["free"] and any(TAKE.search(cell(j)[1]) for j in range(len(rows)) if block(j) == block(i)):
-                bad = bad or f"고르는 수 없이 적힌 학점: {said[:20]}"
+                unclear("only" if FULL.fullmatch(said) else "text", wide, FULL.fullmatch(said)[1] if FULL.fullmatch(said) else said)
             elif FULL.fullmatch(said):
                 (extra if away(r) else fix).append((r["name"], float(said)))
             elif SPARE.fullmatch(said):
                 spare.append((r["name"], float(SPARE.fullmatch(said)[1])))
             else:
-                bad = bad or f"칸의 글을 알 수 없음: {said[:20]}"
+                unclear("text", wide, said)
         # 학교가 적은 학점 합계: 지정+선택 소계, 교과 소계, 총 이수 학점에서 창의적 체험활동을 뺀 것. 어느 하나와 똑같으면 맞게 읽은 것으로 봅니다
         say = lambda pattern: next((float(c[k][1]) for label, c in sums if re.search(pattern, label) and FULL.fullmatch(c[k][1])), None)
         own, more, every, total, club = say("지정(?!.*체험).*(소계|교과편성학점)"), say("선택(?!.*체험).*(소계|교과편성학점)"), say("^(?!.*(지정|선택|체험)).*교과(이수학점(소계|합계|계)|편성학점)"), say("(학기별)?총이수학점|이수학점총계|^편성학점수"), say("창의적체험활동(소계|학점|\\d|$)")
@@ -341,7 +349,7 @@ def grid_terms(table, course):
                 fix, same = [*fix, *more_], same | {sem}
                 break
         groups = [(n, [x for x in g if x not in off] if n <= len([x for x in g if x not in off]) else g) for n, g in groups for off in [{(r["name"], x[1]) for r in rows if away(r) for x in g}]]
-        out[sem] = (fix, spare, groups, bad, read_, sorted(told))
+        out[sem] = (fix, spare, groups, bad, read_, sorted(told), lost)
     # 어느 학기에도 들지 못한 과목. 학점 합계로는 묶음에서 빠진 과목을 알 수 없어 따로 셉니다. 과정이 여럿이면 다른 과정의 과목입니다
     used = {x for fix, spare, groups, *_ in out.values() for l in (fix, spare, *(g for _, g in groups)) for x, _ in l}
     left = [] if len(table["terms"]) > 6 or len(same) < 6 else [r["name"] for r in rows if r["name"] not in used and not away(r)]

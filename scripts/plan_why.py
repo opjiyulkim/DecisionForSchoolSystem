@@ -1,0 +1,80 @@
+"""편제표의 한 학기를 비워 두거나 조심해서 봐야 하는 까닭을 이용자가 읽을 문장으로 적습니다. (read_plans.py, plan_names.py 에서 사용)
+
+까닭은 (종류, 그 묶음의 과목, 자세한 것)으로 넘겨받습니다. 원본에 적힌 숫자와 글만 옮기고, 어느 쪽이 맞는지는 짐작하지 않습니다."""
+import re
+
+g = lambda x: f"{x:g}"
+credit = lambda x: f"{x[0]:g}" if x[0] == x[1] else f"{x[0]:g}~{x[1]:g}"
+last = lambda s, a, b: a if (ord(re.sub(r"[^가-힣]", "", s)[-1:] or "가") - 0xAC00) % 28 else b  # 받침이 있으면 a
+
+
+def those(names, most=3):
+    """"물리학, 화학, 생명과학 등 8과목"."""
+    names = list(dict.fromkeys(re.sub(r"\s+", " ", n).strip() for n in names))
+    return ", ".join(names[:most]) + (f" 등 {len(names)}과목" if len(names) > most else "")
+
+
+def span(n, names):
+    """n과목을 고를 때 학점의 (최소, 최대)"""
+    each = sorted(c for _, c in names if c)
+    return (sum(each[:n]), sum(each[-n:])) if len(each) >= n else (n * each[0], n * each[-1]) if each else (0, 0)
+
+
+def shape(fix, groups):
+    """더한 식: "지정 14 + 택4(12) + 택1(3)" """
+    out = [f"지정 {g(sum(c or 0 for _, c in fix))}"] if fix else []
+    return " + ".join([*out, *(f"택{n}({credit(span(n, names))})" for n, names in groups if n)])
+
+
+def why(kind, names=(), detail=""):
+    """비워 둔 까닭 한 문장"""
+    who, detail = those(names), str(detail)
+    return {
+        "empty": "표에 이 학기 과목이 적혀 있지 않아요.",
+        "bare": f"이 학기 칸에 「{who}」{last(who, '과', '와')} 「택{detail}」만 적혀 있어요. 표가 잘못 만들어진 것 같아요.",
+        "none": f"「{who}」에서 몇 과목을 고르는지 표에 적혀 있지 않아요.",
+        "many": f"「{who}」의 고르는 수가 「{detail}」처럼 하나로 정해져 있지 않아요.",
+        "mixed": f"「{who}」 한 묶음에 고르는 수가 「{detail}」처럼 여럿 적혀 있어요.",
+        "over": f"「{who}」{last(who, '은', '는')} {len(set(names))}과목뿐인데 택{detail}{'이' if detail[-1:] in '013678' else ''}라고 적혀 있어요.",
+        "credit": f"「{who}」 묶음에 적힌 {detail}이 과목마다의 학점과 맞지 않아요.",
+        "only": f"「{who}」 묶음에 {detail}학점이라고만 적혀 있고, 몇 과목을 고르는지는 없어요.",
+        "clash": f"「{who}」에 적힌 고르는 수(택{detail})와 학기별 학점이 서로 맞지 않아요.",
+        "split": "「{}」을 학점이 다른 과목({})에서 몇 개씩 고르는지 표에 적혀 있지 않아요.".format(*detail.split("|") if "|" in detail else (detail, "")),
+        "text": f"「{who}」의 학점 칸에 적힌 「{detail}」의 뜻을 알 수 없어요.",
+        "cross": f"반마다 학기를 바꿔 듣는 「{who}」의 짝을 표에서 찾지 못했어요.",
+        "twice": f"「{who}」{last(who, '이', '가')} 두 묶음에 함께 들어 있어서, 어느 묶음에서 고르는지 직접 정해야 해요.",
+        "crowd": f"고르는 묶음이 {detail}개라 앱에 다 담을 수 없어요.",
+    }[kind]
+
+
+def moved(kind, names):
+    """두 곳에 적힌 과목을 한 곳에만 넣었다는 말"""
+    who = those(names)
+    who = f"「{who}」{last(who, '은', '는')}"
+    return f"{who} 모두 듣는 과목인데 고르는 묶음에도 적혀 있어서, 묶음에서는 뺐어요." if kind == "fix" else f"{who} 두 묶음에 모두 적혀 있어요. 여기서는 앞 묶음에만 넣었으니, 다른 묶음에서 고르려면 옮겨 주세요."
+
+
+def wrong_sum(fix, groups, read, told=None):
+    """학점을 더한 값이 이상한 까닭. told: 학교가 합계 칸에 적은 학점"""
+    line = f"{shape(fix, groups)} = {credit(read)}학점"
+    if told is not None:
+        text = f"표에 적힌 과목을 더하면 {line}인데, 합계 칸에는 {g(told)}학점이라고 적혀 있어요."
+        gap = read[0] - told
+        same = [those([x], 3) for x, c in fix if c == gap] + [those([x for x, _ in names], 2) for n, names in groups if n and span(n, names) == (gap, gap)] if read[0] == read[1] and gap > 0 else []
+        return text + (f" 「{same[0]}」 {g(gap)}학점을 빼면 합계와 같아요." if len(same) == 1 else "")
+    if read[1] < 29:
+        return f"표에 적힌 대로 더하면 {line}뿐이에요. 한 학기는 보통 29학점이라, 고르는 수가 적게 적혔거나 빠진 묶음이 있는 것 같아요."
+    return f"표에 적힌 대로 더하면 {line}이에요. 한 학기는 보통 29학점이라, 고르는 수가 많게 적혔거나 같은 묶음이 두 번 적힌 것 같아요."
+
+
+def odd_sum(read, year3=None):
+    """채우기는 했지만 학점이 보통과 다른 학기에 붙이는 말. read가 None이면 학점이 적혀 있지 않은 표"""
+    if read is None:
+        return "학점이 적혀 있지 않은 묶음이 있어서 합계는 확인하지 못했어요."
+    if read[1] < 29:
+        short = f" 3년을 모두 더해도 {g(year3)}학점이라 졸업에 필요한 교과 174학점보다 {g(174 - year3)}학점 모자라요." if year3 and year3 < 174 else ""
+        return f"표에 적힌 대로 더하면 {credit(read)}학점으로 보통(29학점)보다 적어요.{short} 빠진 과목이 없는지 학교에 확인해 보세요."
+    return f"표에 적힌 대로 더하면 {credit(read)}학점으로 보통(29학점)보다 많아요. 희망하는 학생만 더 듣는 과목이 섞여 있는지 학교에 확인해 보세요."
+
+
+OTHER = "올해 2학년이 실제로 배우는 과목과 절반 넘게 달라요. 학교가 계획을 바꿨을 수 있어요."

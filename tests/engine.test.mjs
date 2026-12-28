@@ -584,7 +584,7 @@ test("이름을 칠 때 우리 학교나 같은 유형 학교가 여는 과목�
   assert.ok(extra("경기외국어고").includes("국제 경제") && !extra("거창대성고").includes("국제 경제")); // 외고·국제고 계열 과목
   assert.ok(ref.subjects.every((s) => s.type === "공통" || list("거창대성고").includes(s.name)));
   // 어느 학교가 여는지
-  assert.deepEqual([E.openedBy(m, "인공지능 모델링"), E.plannedBy(m, plans, "인공지능 모델링").n, E.plannedBy(m, plans, "인공지능 모델링").grades], [[], 3, ["3"]]);
+  assert.deepEqual([E.openedBy(m, "인공지능 모델링"), E.plannedBy(m, plans, "인공지능 모델링").n > 2, E.plannedBy(m, plans, "인공지능 모델링").grades], [[], true, ["3"]]);
   assert.equal(E.openedBy(m, "고급 물리학")[0][0], "과학고·영재학교");
   assert.deepEqual(["과학고", "외국어고", "마이스터고"].map((x) => E.schoolType({ name: `가상${x}등학교`, kind: "특목고" })), ["과학고·영재학교", "외고·국제고", "마이스터고 등"]);
 });
@@ -605,7 +605,10 @@ test("모든 학교 편성표: 저장·공유한 뒤에도 그대로이고, 추�
   let count = 0;
   for (const [code, years] of Object.entries(plans)) for (const year of Object.keys(years)) {
     const at = `${school.get(code)?.[0]} ${year}`, offer = E.schoolOffer(m, school.get(code)), rules = E.usePlan(m, years, year, {});
-    assert.ok(Object.keys(rules).some((t) => t[0] !== "1"), at);
+    const p = E.planRules(m, years[year]); // 비워 둔 학기에는 모두 까닭이 있고, 옮겨 둔 초안은 그룹 수가 넘치지 않는다
+    assert.ok(p.whole || p.lack.every((t) => p.why[t]?.length > 10), at);
+    assert.ok(Object.entries(p.drafts).every(([t, r]) => p.lack.includes(t) && r.n.length <= E.MAX_GROUPS && Object.keys(r.set).length), at);
+    if (!Object.keys(rules).some((t) => t[0] !== "1")) { assert.ok(!Object.keys(rules).length && (p.whole || p.lack.length === 4), at); continue; }
     for (const [t, r] of Object.entries(rules)) assert.ok(r.n.length <= E.MAX_GROUPS && E.checkRule(r).every((x) => !x) && r.n.every((n, g) => n < E.members(r, g).length), `${at} ${t}`);
     const text = E.encodeState({ school: code, dept: d.name, targets: [], rules });
     assert.ok(text.length < 1500, `${at} ${text.length}`); // 부산은 그룹에 50과목이 넘는 학교가 있습니다
@@ -660,11 +663,31 @@ test("인천 편제표를 원본과 같은 그룹으로 읽고, 전주 학교의
   assert.ok(E.members(r["2-2"], "fix").includes("인간과 철학") && inha.note.includes("한 과목은 무조건"));
   // "[순증]"은 희망자만 더 듣는 과목이라 넣지 않는다. 학점을 엉뚱한 학기에 적은 학기는 비워 둔다
   assert.ok(!Object.values(at("부개고", "2026").rules).some((x) => "간호의 기초" in x.set || Object.keys(x.set).some((n) => n.includes("순증"))));
-  assert.deepEqual(at("인천고", "2026").lack, ["2-1", "2-2"]);
+  // 교육청에 낸 표에 빈 학기가 있던 학교는 학교알리미에 공시한 표가 온전하면 그것을 쓴다
+  assert.ok(/^[0-9a-f]{8}-/.test(at("인천고", "2026").file) && !at("인천고", "2026").lack.length);
   // 목록의 첫 쪽(가장 새 파일)을 빠뜨리지 않는다
   for (const q of ["전주여고", "전주고", "전주한일고"]) assert.ok(plans[code(q)]["2027"], q);
   const count = (x) => Object.keys(plans).filter((c) => m.schools.find((s) => s[3] === c)[1].startsWith(x)).length;
   assert.deepEqual(["경기", "인천", "전북"].map((x) => count(x) >= { 경기: 380, 인천: 80, 전북: 85 }[x]), [true, true, true]);
+});
+
+test("비워 둔 학기에는 원본을 보고 확인한 까닭이 있고, 표에 적힌 대로의 초안을 함께 둔다", () => {
+  const at = (q, year) => E.planRules(m, plans[offerOf(q).code][year]), sum = "표에 적힌 대로 더하면";
+  // 배곧고 원본(PDF): 스포츠 문화(1), 택4 21과목(3학점), 택1(2), 택1(2) → 17학점. 고르는 수가 적게 적혔다
+  const low = at("배곧고", "2026"); assert.deepEqual(low.lack, ["3-2"]); assert.ok(low.why["3-2"].startsWith(`${sum} 지정 1 + 택4(12) + 택1(2) + 택1(2) = 17학점뿐`)); assert.deepEqual(low.drafts["3-2"].n, [4, 1, 1]);
+  // 태전고: 세 과목 가운데 "택4". 그 묶음의 수만 비워 둔다
+  const over = at("태전고", "2026"); assert.match(over.why["3-2"], /3과목뿐인데 택4라고/); assert.deepEqual(over.drafts["3-2"].n, [null, 3, 1, 1, 1]); assert.ok(E.checkRule(over.drafts["3-2"])[0] && !E.checkRule(over.drafts["3-2"])[1]);
+  // 상일고: "일본어 회화, 중국어 회화"에 고르는 수가 없다 / 소사고: "택 2~3"
+  assert.match(at("상일고", "2026").why["2-2"], /「일본어 회화, 중국어 회화」에서 몇 과목을/); assert.match(at("소사고", "2026").why["3-2"], /「택 2~3」처럼 하나로/);
+  // 가온고: 26학점씩이라 3년 합계가 174학점에 못 미친다. 적힌 대로 채우고 알려 준다
+  const care = at("가온고", "2026"); assert.ok(!care.lack.length && /170학점이라.*174학점보다 4학점 모자라요/.test(care.care["3-1"]));
+  // 구미고: 학교알리미 문서에 표가 글자로 없다 / 포천일고: 원본에 QR 코드만 있다
+  assert.ok(at("구미고", "2026").whole.includes("글자로 찾지 못했어요") && at("포천일고", "2027").whole.includes("QR 코드"));
+  // 양동고(2027): 스캔한 그림을 눈으로 보고 옮겼다
+  assert.deepEqual([at("양동고", "2027").rules["3-2"].n, at("양동고", "2027").lack], [[1, 1, 1, 1, 1, 1], []]);
+  // 불러온 뒤에도 까닭이 따라오고, 비워 둔 학기는 그룹으로 넣지 않는다
+  const years = plans[offerOf("배곧고").code], rules = E.usePlan(m, years, "2026", {}), now = E.planNow(m, years, rules, "2026");
+  assert.ok(!rules["3-2"] && now.why["3-2"] === low.why["3-2"] && now.drafts["3-2"]);
 });
 
 test("서울·대구·광주·부산·경남 편제표를 원본과 같은 그룹으로 읽는다", () => {

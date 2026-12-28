@@ -88,7 +88,7 @@ def told(remark):
 
 
 def busan_terms(table):
-    """{학기: (지정 과목, 순서를 바꿔 듣는 과목, 그룹, 까닭)}"""
+    """{학기: (지정 과목, 순서를 바꿔 듣는 과목, 그룹, 까닭, 읽은 학점, 학교가 적은 학점, 고르는 수를 모르는 묶음)}"""
     out, rule, extra = {}, told(table["remark"]), wished(table["remark"])
     for k, sem in enumerate(SEMS):
         c, own, areas, free, sums = 6 + k, {}, {}, {}, {}
@@ -101,7 +101,8 @@ def busan_terms(table):
                     (own.setdefault(r[1], {}).setdefault((r[2], credit), []) if r[0] == "학교지정" else free.setdefault(credit, [])).append(name)
             else:
                 sums[re.sub(r"\s", "", r[0])] = credit
-        fix, picks, bad, seats = [], [], "", 0
+        fix, picks, bad, seats, lost = [], [], None, 0, []
+        kind_of = lambda kinds: ", ".join(f"{u:g}학점 {len(l)}과목" for u, l in kinds)
         for area, kinds in own.items():  # 영역 소계와 맞으면 모두 듣고, 모자라면 교과마다 몇 과목씩 고릅니다
             kinds = list(kinds.items())
             if abs(sum(len(l) * u for (_, u), l in kinds) - areas.get(area, -1)) < 0.01:
@@ -115,25 +116,28 @@ def busan_terms(table):
                     kinds = list(pool.items())
                     n = solve([(len(l), u) for (_, u), l in kinds], areas.get(area, -1))
             if n is None:
-                bad = bad or f"학교 지정 {area}의 고르는 수가 정해지지 않음"
+                bad = bad or ("split", [x for _, l in kinds for x in l], f"학교 지정 {area} {areas.get(area, 0):g}학점|{kind_of([(u, l) for (_, u), l in kinds])}")
+                lost += [(0, [(x, u) for x in l]) for (_, u), l in kinds]
                 continue
             seats += sum(n)
             for a, ((_, u), l) in zip(n, kinds):
                 fix += [(x, u) for x in l] if a == len(l) else []
                 picks += [] if a == len(l) else [(a, [(x, u) for x in l])]
         total, kinds = sums.get("학생자율소계", 0), sorted(free.items())
-        if kinds and not bad:
+        if kinds:
             sizes, said = [(len(l), u) for u, l in kinds], rule.get(sem, {})
             n = solve(sizes, total)
             if n is None and abs(sum(u * a for u, a in said.items()) - total) < 0.01 and all(u in free and a <= len(free[u]) for u, a in said.items()):  # 학교가 적은 학점별 과목 수
                 kinds, n = [(u, free[u]) for u in said], tuple(said.values())
             n = n or solve(sizes, total, sums.get("(편성한과목수)", 0) - seats)
             if n is None:
-                bad = f"학생 자율의 고르는 수가 정해지지 않음 {[(u, len(l)) for u, l in kinds]} {total}학점"
+                bad = bad or ("split", [x for _, l in kinds for x in l], f"학생 자율 {total or 0:g}학점|{kind_of(kinds)}")
+                lost += [(0, [(x, u) for x in l]) for u, l in kinds]
             else:
                 picks += [(a, [(x, u) for x in l]) for a, (u, l) in zip(n, kinds) if not (extra and u <= 1)]
         named = lambda l: [x for x in l if not re.match(r"고시\s*외\s*과목", x[0])]  # "고시외 과목1(교양)"은 아직 이름이 정해지지 않은 자리입니다
-        out[sem] = (named(fix), [], [(n, named(l)) for n, l in picks if len(named(l)) >= n], bad)
+        picks = [(n, named(l)) for n, l in picks if len(named(l)) >= n]
+        out[sem] = (named(fix), [], picks, bad, sum(c for _, c in named(fix)) + sum(n * l[0][1] for n, l in picks), [], [(0, named(l)) for _, l in lost])
     for g in "123":  # 두 과목 가운데 하나를 두 학기에 똑같이 고르면, 반마다 순서만 바꿔 둘 다 듣는 과목입니다
         a, b = out[f"{g}-1"], out[f"{g}-2"]
         for pick in [p for p in a[2] if p[0] == 1 and len(p[1]) == 2 and p in b[2]]:

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """교육청에 올라온 학교별 교육과정 편성표를 읽어 data/plans.csv 로 정리합니다.
 경기(PDF), 전북·인천(엑셀)은 이 파일에서, 서울·대구·광주·경남(PDF)은 plan_grid.py, 부산(웹 표)은 plan_web.py 로 읽습니다.
+나머지 시도와 교육청에 편제표가 없는 학교는 학교알리미에 공시된 문서(한글, PDF, 엑셀)를 plan_doc.py 로 읽습니다.
 
-사용법: pip install pdfplumber openpyxl
+사용법: pip install pdfplumber openpyxl olefile
         python3 scripts/fetch_plans.py <폴더>     # 원본 내려받기 (레포에는 넣지 않습니다)
+        python3 scripts/fetch_disclosed.py <폴더> # 학교알리미 문서 내려받기
         python3 scripts/read_plans.py <폴더>      # 읽고 확인해서 data/plans.csv 쓰기
         python3 scripts/build_data.py            # 웹앱 자료로 바꾸기
 
@@ -13,9 +15,11 @@ from collections import Counter, defaultdict
 from multiprocessing import Pool
 from pathlib import Path
 
+from plan_doc import doc_terms, items_of, plain as short, plans_of
 from plan_grid import grid_terms, read_grid
 from plan_said import conditions, lexicon, unwrap
 from plan_web import busan_terms, read_busan
+from plan_why import OTHER, last, odd_sum, those, why, wrong_sum
 
 ROOT = Path(__file__).resolve().parent.parent
 SEMS = ["1-1", "1-2", "2-1", "2-2", "3-1", "3-2"]
@@ -44,6 +48,16 @@ def kept(folder, area, read, pool, chunk=4):
 listed = lambda folder, area: json.loads((folder / f"{area}-list.json").read_text(encoding="utf-8")) if (folder / f"{area}-list.json").exists() else []
 
 
+def term(fix, groups, bad=None, told=None):
+    """한 학기. fix: [(과목, 학점)], groups: [(고르는 수, [(과목, 학점)])] (모르면 0), bad: 까닭 (종류, 과목, 자세한 것), told: 학교가 적은 학점 합계"""
+    if any(n and not names for n, names in groups):
+        bad = bad or ("bare", [n for n, _ in fix], next(n for n, names in groups if not names))
+    for n, names in groups:
+        if n > len(names):
+            bad = bad or ("over", [x for x, _ in names], n)
+    return dict(fix=fix, groups=[(n if n <= len(names) else 0, names) for n, names in groups if names], bad=bad, told=told)
+
+
 # ---------- 경기: PDF 표의 선 자리를 보고 칸을 나눕니다 ----------
 def merge(values, gap=2.0):
     out = []
@@ -69,13 +83,27 @@ def text_in(words, x0, y0, x1, y1):
 def pdf_table(words, edges, box):
     """학년 | 학기 | 지정 과목 | 선택 과목 | 택 N 으로 된 표만 읽습니다. 다른 표면 None"""
     x0, top, x1, bottom = box
-    if bottom - top < 40 or not re.search(r"[123]학년", left := text_in(words, x0 - 2, top, x0 + 32, bottom).replace(" ", "")) or "과목" in left:
+    # 한 표 안에 머리글("구분 | 학교 지정 과목 | 학생 선택 과목")이 다시 나오면 머리글마다 나눠 읽습니다. 국제 바칼로레아(IB) 과정은 뺍니다
+    again = [w for w in words if re.match("구분", w["text"]) and w["x0"] < x0 + 80 and top + 20 < w["top"] < bottom and any(v["text"] == "지정" and abs(v["top"] - w["top"]) < 12 for v in words)]
+    if again and (len(again) > 1 or bottom - again[0]["top"] > 80):
+        marks, parts = [w["top"] - 4 for w in again] + [bottom], []
+        for w, a, b in zip(again, marks, marks[1:]):
+            if "IB" not in w["text"]:
+                parts += pdf_table([v for v in words if a <= v["top"] < b], [e for e in edges if a - 3 <= e["top"] and e["bottom"] <= b + 12], (x0, a, x1, min(b + 8, bottom))) or []
+        return parts or None
+    if bottom - top < 40 or not re.search(r"[123]학년|학년\D*[123]|^구분\D*[23]", left := text_in(words, x0 - 2, top, x0 + 32, bottom).replace(" ", "")) or "과목" in left:
         return None
     inside = [e for e in edges if e["top"] >= top - 3 and e["bottom"] <= bottom + 3]
     flat, tall = ([e for e in inside if e["orientation"] == o] for o in "hv")
     if not flat or not tall:
         return None
     ys = merge(e["top"] for e in flat)
+    label = [w["bottom"] for w in words if re.fullmatch(r"[12]?학기", w["text"]) and w["x0"] < x0 + 80 and top < w["top"] < bottom]
+    wide = lambda y: sum(e["x1"] - e["x0"] for e in flat if abs(e["top"] - y) <= 2) >= 0.9 * (x1 - x0)
+    floor = next((y for y in ys if label and y > max(label) and wide(y)), bottom)
+    if bottom - floor > 40:  # 3학년 2학기 아래에 학과별 전공 과목을 더 적은 표
+        bottom = floor
+        flat, tall = [e for e in flat if e["top"] <= bottom + 3], [e for e in tall if e["top"] < bottom]
     head = [w["bottom"] for w in words if w["text"] == "구분" and top - 2 <= w["top"] <= bottom and w["x0"] < x0 + 80]
     start = next((y for y in ys if y > head[0] - 2), ys[0]) if head else ys[0]
 
@@ -114,8 +142,10 @@ def pdf_table(words, edges, box):
     for a, b in rows(sem_x + 1, fix_x - 1):
         mid = (a + b) / 2
         y = next(((p, q) for p, q in years if p - 3 <= mid <= q + 3), None)
-        year = re.search(r"([123])학년", text_in(words, year_x, y[0], sem_x, y[1]).replace(" ", "")) if y else None
-        sem = re.search(r"([12])학기", text_in(words, sem_x, a, fix_x, b).replace(" ", ""))
+        said = text_in(words, year_x, y[0], sem_x, y[1]).replace(" ", "") if y else ""
+        year = re.search(r"([123])학년", said) or re.fullmatch(r"([123])", said)
+        said = text_in(words, sem_x, a, fix_x, b).replace(" ", "")
+        sem = re.search(r"([12])학기", said) or re.fullmatch(r"([12])", said)
         out.append([f"{year[1] if year else '?'}-{sem[1] if sem else '?'}", text_in(words, fix_x, a, pick_x, b),
                     [[text_in(words, pick_x, p, take_x, q), text_in(words, take_x, p, right + 25, q)] for p, q in picks if a <= (p + q) / 2 <= b]])
     return out
@@ -160,12 +190,19 @@ def split_names(text, slash=False):
     return out
 
 
+EXTRA_CELL = re.compile(r"공동\s*교육과정|추가\s*이수|소인수")  # 희망하는 학생만 더 듣는 강좌
+
+
 def groups_of(cells):
-    """선택 과목 칸들 → [(고르는 수, [(이름, 학점)])]. 알 수 없으면 ValueError"""
-    cells = [[squash(a), squash(b)] for a, b in cells if re.search(r"[가-힣]{2}|택\s*\d", f"{a} {b}")]
-    if any(RANGE.search(x) for c in cells for x in c):
-        raise ValueError("고르는 수가 하나로 정해지지 않음")
-    out, i = [], 0
+    """선택 과목 칸들 → [(고르는 수, [(이름, 학점)])], 까닭. 고르는 수를 알 수 없는 묶음은 0으로 두고, 첫 까닭을 plan_why.why 에 넘길 모양으로 돌려줍니다"""
+    cells = [[squash(a), squash(b)] for a, b in cells if re.search(r"[가-힣]{2}|택\s*\d", f"{a} {b}") and not EXTRA_CELL.search(f"{a} {b}")]
+    out, bad, i = [], None, 0
+
+    def unclear(kind, names, detail=""):
+        nonlocal bad
+        bad = bad or (kind, [n for n, _ in names], detail)
+        out.append((0, names))
+
     while i < len(cells):
         text, take = cells[i]
         # 한 묶음이 여러 줄로 나뉜 표: 학점으로 끝나는 줄까지 이어 붙입니다
@@ -173,7 +210,11 @@ def groups_of(cells):
             i += 1
             text, take = f"{text} {cells[i][0]}", take or cells[i][1]
         i += 1
-        if not re.search(r"[가-힣]", text):  # 빈 칸에 "택1"만 남은 표. 빠진 과목이 있으면 학점 합계에서 걸립니다
+        if not re.search(r"[가-힣]", text):  # 빈 칸에 "택1"만 남은 표. 빠진 과목이 있으면 학점 합계에서 드러납니다
+            continue
+        if RANGE.search(text) or RANGE.search(take):  # "택 3~4"
+            said = take if RANGE.search(take) else re.search(r"택[\s\d(（~∼～,또는-]+", text)[0]
+            unclear("many", split_names(re.sub(r"[(（]?\s*택[\s\d(（~∼～,또는-]+[)）]?", " ", text), True), said.strip(" (（"))
             continue
         inline = [m for m in re.finditer(r"[(（]?\s*택\s*[(（]?\s*(\d+)\s*[)）]*", text)]
         if len(inline) > 1:  # "가/나(4)(택1) 다/라(3)(택1)"
@@ -184,24 +225,31 @@ def groups_of(cells):
             continue
         if inline and not TAKE.search(take):
             text, take = text[:inline[0].start()] + text[inline[0].end():], inline[0][0]
-        takes, parts = [int(n) for n in TAKE.findall(take)], []
+        takes = [int(n) for n in TAKE.findall(take)]
         if re.search(r"각\s*택", take) or len(takes) > 1:  # "각 택1" 또는 한 칸에 "택3 택3 택1"
-            at = 0
-            for m in CREDIT.finditer(text):
-                if re.match(r"\s*(,|/)", text[m.end():]):
-                    continue
-                parts.append(split_names(text[at:m.end()], True))
-                at = m.end()
+            def chop(loose):
+                parts, at = [], 0
+                for m in CREDIT.finditer(text):
+                    if loose or not re.match(r"\s*(,|/)", text[m.end():]):
+                        parts.append(split_names(text[at:m.end()], True))
+                        at = m.end()
+                return parts
+            parts = chop(False)
+            if len(takes) > 1 and len(parts) != len(takes):  # 묶음 사이에 쉼표가 있는 표
+                parts = chop(True)
             takes = takes * len(parts) if len(takes) == 1 else takes
-            if len(takes) != len(parts):
-                raise ValueError("택이 여럿")
-            out += zip(takes, parts)
+            if len(takes) == len(parts):
+                out += zip(takes, parts)
+            else:
+                unclear("mixed", split_names(text, True), ", ".join(f"택{n}" for n in takes))
             continue
-        if not takes:
-            raise ValueError("택 없음")
         names, said = split_names(text, True), re.search(r"[(（]\s*(\d)\s*(?:학점)?\s*[)）]|(\d)\s*(?:학점|[)）]$)", take)
-        out.append((takes[0], [(n, c if c is not None else float(said[1] or said[2]) if said else None) for n, c in names]))
-    return out
+        names = [(n, c if c is not None else float(said[1] or said[2]) if said else None) for n, c in names]
+        if takes:
+            out.append((takes[0], names))
+        elif not all(re.match(r"[◯○]", n) for n, _ in names):  # "◯소드론콘텐츠 제작": 소인수 강좌
+            unclear("none", names)
+    return out, bad
 
 
 def tidy_rows(rows):
@@ -209,11 +257,26 @@ def tidy_rows(rows):
     out = []
     for sem, fix, cells in rows:
         body = f"{fix} " + " ".join(a for a, _ in cells)
+        if sem == "?-?" and not fix.strip() and out and out[-1][2] and re.search(r"[가-힣]{2}", body):  # 쪽이 바뀌며 끊긴 칸은 앞 학기의 마지막 묶음에 잇습니다
+            tail, rest = out[-1][2][-1], [list(c) for c in cells]
+            if not re.search(CREDIT.pattern + r"\s*$", tail[0]):
+                a, b = rest.pop(0)
+                out[-1][2] = [*out[-1][2][:-1], [f"{tail[0]} {a}", tail[1] or b]]
+            out[-1][2] = [*out[-1][2], *rest]
+            continue
         if not CREDIT.search(body.replace("(학점)", "")) and ("지정" in fix or sem == "?-?"):
             continue
+        if sem == "?-2" and out and out[-1][0].endswith("-1"):  # 학년 칸이 비었어도 바로 앞이 1학기면 같은 학년입니다
+            sem = out[-1][0][:-1] + "2"
         out.append([sem, fix, cells])
     names = [r[0] for r in out]
-    if len(out) == 6 and sum(a == b for a, b in zip(names, SEMS)) >= 4:  # 학년 칸을 잘못 적은 표. 줄은 언제나 학기 순서입니다
+    ib = lambda r: "IB" in r[1] + " ".join(a for a, _ in r[2])
+    out = [r for r in out if not (names.count(r[0]) > 1 and ib(r))]  # 같은 학기에 일반 과정과 IB 과정이 따로 있는 학교
+    names = [r[0] for r in out]
+    if len(set(names)) == 6 and all(names.count(s) == 2 for s in SEMS):  # 일반 과정과 직업 과정을 번갈아 적은 학교: 먼저 나오는 것이 일반 과정입니다
+        out = [r for k, r in enumerate(out) if r[0] not in names[:k]]
+        names = [r[0] for r in out]
+    if len(out) == 6 and sum(a == b or "?" in a for a, b in zip(names, SEMS)) >= 4:  # 학년 칸을 잘못 적은 표. 줄은 언제나 학기 순서입니다
         return [[s, *r[1:]] for s, r in zip(SEMS, out)]
     return [r for r in out if r[0] in SEMS and names.count(r[0]) == 1]
 
@@ -225,10 +288,7 @@ def gyeonggi(folder, pool):
             continue
         found, terms = cells[f["id"]], {}
         for sem, fix, picks in tidy_rows(found["rows"]):
-            try:
-                terms[sem] = (split_names(fix), groups_of(picks))
-            except ValueError as e:
-                terms[sem] = str(e)
+            terms[sem] = term(split_names(fix), *groups_of(picks))
         yield "경기도", f["name"], f["year"], f["id"], terms, found["mixed"], found["year"] in ("", f["year"]), None
 
 
@@ -262,7 +322,7 @@ def jeonbuk(folder, pool):
     for (school, year), f in sorted(newest.items()):
         terms = {}
         for k, sem in enumerate(SEMS):
-            fix, picks, bad = [], defaultdict(list), ""
+            fix, picks, bad = [], defaultdict(list), None
             for name, group, n, credits, state in cells[f["id"]][year]:
                 c = number(credits[k]) if k < len(credits) else 0
                 if not c or state in ("미개설", "온라인학교", "공동개설"):  # 학교에서 열지 않는 과목
@@ -271,10 +331,14 @@ def jeonbuk(folder, pool):
                     fix.append((name, c))
                 else:
                     picks[group].append((name, c, number(n)))
-            for g, list_ in picks.items():
-                if len({n for *_, n in list_}) != 1 or not list_[0][2]:
-                    bad = "고르는 수가 여럿"
-            terms[sem] = bad or (fix, [(int(v[0][2]), [(a, b) for a, b, _ in v]) for v in picks.values()])
+            groups = []
+            for list_ in picks.values():
+                many = sorted({int(n) for *_, n in list_})
+                names = [(a, b) for a, b, _ in list_]
+                if len(many) > 1 or not many[0]:
+                    bad = bad or ("mixed" if len(many) > 1 else "none", [n for n, _ in names], ", ".join(f"택{n}" for n in many))
+                groups.append((many[0] if len(many) == 1 else 0, names))
+            terms[sem] = term(fix, groups, bad)
         yield "전북특별자치도", school, year, f["id"], terms, False, True, None
 
 
@@ -341,7 +405,9 @@ def incheon_terms(table):
             # 한 학기면 적힌 수와, 여러 학기면 합이나 학기마다의 수와 같아야 합니다. 과목 수보다 큰 "택"은 잘못 적은 것이라 학점을 믿습니다
             fits = len(take) == 1 and (sum(many.values()) == take[0] or len(sems) > 1 and set(many.values()) == {take[0]} or len(sems) == 1 and take[0] > len(names))
             if not whole or not fits:
-                bad.update({k: "고르는 수가 분명하지 않음" for k in sems})
+                for k in sems:
+                    bad.setdefault(k, ("clash" if take else "none", [n[0] for n in names], "/".join(map(str, take))))
+                    picks[k].append((0, [(n[0], n[1]) for n in names]))
             elif len(names) == 2 and len(sems) == 2 and sems[0] // 2 == sems[1] // 2 and "교차" in names[0][3] + names[1][3]:
                 for k in sems:
                     fix[k].append((f"{names[0][0]}↔{names[1][0]}", names[0][1]))
@@ -350,7 +416,7 @@ def incheon_terms(table):
                     picks[k].append((int(many[k]), [(n[0], n[1]) for n in names]))
     # 학교가 학점을 다른 학기 칸에 적으면 합계도 함께 틀어지므로, 한 학기에 들을 만한 학점(25~32)일 때만 믿습니다
     same = {k for k in range(6) if k not in bad and 25 <= (table["total"][k] or 0) <= 32 and abs(sum(c for _, c in fix[k]) + sum(n * g[0][1] for n, g in picks[k]) - table["total"][k]) < 0.01}
-    return {SEMS[k]: bad.get(k) or (fix[k], picks[k]) for k in range(6)}, {SEMS[k] for k in same}
+    return {SEMS[k]: term(fix[k], picks[k], bad.get(k), table["total"][k] or None) for k in range(6)}, {SEMS[k] for k in same}
 
 
 def incheon(folder, pool):
@@ -385,7 +451,8 @@ def swapped(found):
                     rest.remove(y)
                     for sem, z in ((f"{g}-1", x), (f"{g}-2", y)):
                         out[sem][0][out[sem][0].index(z)] = (f"{x[0]}↔{y[0]}", x[1])
-    return {sem: found[sem][3] or tuple(t) for sem, t in out.items()}
+    near = lambda read, told: min(told, key=lambda x: abs(x - read)) if told else None  # 합계 칸이 여럿이면 읽은 것과 가장 가까운 것
+    return {sem: term(t[0], [*t[1], *found[sem][6]], found[sem][3], near(found[sem][4], found[sem][5])) for sem, t in out.items()}
 
 
 def grids(folder, pool):
@@ -401,8 +468,9 @@ def grids(folder, pool):
                     c[2] = tuple(c[2]) if c[2] else None
             courses = list(dict.fromkeys(t[1] for t in table["terms"]))
             found, same, left = grid_terms(table, next((c for c in courses if "일반" in c), courses[0]))
-            if len(left) > 2:
-                print("뺌", f["name"], f["year"], f["id"], "묶음에 들지 못한 과목", left[:6])
+            LEFT[f["id"]] = left
+            if len(left) > 6:
+                yield region, f["name"], f["year"], f["id"], "shape", False, True, set()
                 continue
             same = {s for s in same if 22 <= found[s][4] <= 34}  # 학점을 다른 학기 칸에 적은 표는 합계도 함께 틀어집니다
             year = re.findall(r"(20\d\d)(?:학년도|년도|년)?(?:신입생|입학|\S{2,14}고등학교입학)", table["title"])
@@ -420,6 +488,76 @@ def busan(folder, pool):
         found = busan_terms(cells[f["id"]])
         SAID[f["id"]] = ("bs", [cells[f["id"]]["remark"]])
         yield "부산광역시", school, year, f["id"], swapped(found), count[school, year] > 1, True, {s for s, t in found.items() if not t[3] and (t[0] or t[2])}
+
+
+# ---------- 나머지 시도: 학교알리미에 공시된 문서 ----------
+LEFT = {}  # {원본 파일 번호: 어느 묶음인지 알 수 없는 과목}
+KNOWN = {}  # 과목 이름. 문서에서 과목 칸을 찾고, 한 칸에 이어 적은 이름을 나눌 때 씁니다
+COURSE = re.compile(r"중점|예술|체육|특수|직업|대안|영재|IB|거점|전문")  # 여러 과정의 표가 있으면 이런 말이 없는 표를 먼저 봅니다
+
+
+def read_document(path):
+    """문서 하나 → [[입학 연도, 제목, {학기: [지정, 교대, 그룹, 까닭, …]}, [합계가 맞는 학기], [남은 과목]]]. 올해 전학년 표의 연도는 "전"입니다"""
+    if not KNOWN:
+        ref = json.loads((ROOT / "assets" / "data" / "reference.json").read_text(encoding="utf-8"))
+        KNOWN.update({short(n): n for n in [s["name"] for s in ref["subjects"]] + ref["extras"]})
+    try:
+        plans = plans_of(items_of(path, KNOWN), KNOWN)
+    except Exception as e:  # 암호가 걸렸거나 깨진 파일
+        return path.stem, [["", f"{type(e).__name__}: {e}"[:80], {}, [], []]]
+    return path.stem, [[p["year"], p["title"][-80:], terms, sorted(same), left] for p in plans for terms, same, left in [doc_terms(p)]]
+
+
+def first_year():
+    """올해 1학년이 모두 배우는 과목 {학교 코드: {과목}} (scripts/first_year.py)"""
+    with open(ROOT / "data" / "neis_2026_grade1.csv", encoding="utf-8-sig", newline="") as f:
+        return {r["표준학교코드"]: {plain(n) for n in r["모든 반이 배우는 과목"].split("|") if n} for r in csv.DictReader(f)}
+
+
+def from_document(plans):
+    """한 학교의 같은 입학 연도 표들 → (학기, 표가 여럿인지, 합계가 맞는 학기). 과정마다 표가 다르면 일반 과정의 표를 씁니다"""
+    _, _, terms, same, left = max(plans, key=lambda p: (len(p[3]) - 9 * (len(p[4]) > 6), -len(p[4]) > -3, not COURSE.search(p[1][-50:])))
+    kinds = {json.dumps([p[2][s][:3] for s in SEMS], ensure_ascii=False) for p in plans if len(p[3]) == 6}
+    clear = set(same) | {s for s in SEMS if terms[s][3]}  # 합계가 맞거나, 고르는 수를 왜 알 수 없는지 분명한 학기
+    if len(left) > 6 or len(same) < 3 and len(clear) < 6:  # 합계가 거의 맞지 않거나 묶음에 들지 못한 과목이 많으면 표의 모양을 잘못 읽은 것입니다
+        return None, len(kinds) > 1, set(), []
+    return terms, len(kinds) > 1, set(same), left
+
+
+def disclosed(folder, pool):
+    rows, cells = listed(folder, "si"), kept(folder, "si", read_document, pool, 2) if listed(folder, "si") else {}
+    first, found = first_year(), defaultdict(list)
+    for stem, plans in sorted(cells.items()):
+        found[stem.split("-")[0]] += [p for p in plans if p[2]]
+    upper = lambda p: any(p[2][s][0] or p[2][s][2] for s in ("3-1", "3-2"))  # 3학년이 빈 표는 올해 운영하는 1·2학년 표입니다
+    for f in rows:
+        mine = [p for p in found[f["code"]] if p[0] == YEARS[0] and upper(p)]
+        terms, many, same, left = from_document(mine) if mine else (None, False, set(), [])
+        region, right = REGION.get(f["region"], f["region"]), True
+        if not terms:
+            yield region, f["name"], YEARS[0], f["id"], "shape" if mine else "grades" if any(p[0] == "전" for p in found[f["code"]]) else "nothing", many, True, same
+            continue
+        # 입학 연도를 잘못 안 표를 거릅니다: 올해 1학년이 모두 배우는 과목이 이 표의 1학년에 절반도 없으면 다른 해의 표입니다
+        year1 = {plain(n) for s in ("1-1", "1-2") for l in (terms[s][0], terms[s][1], *(g for _, g in terms[s][2])) for x, _ in l for n in x.split("↔")}
+        seen = first.get(f["code"], set())
+        right = not {"1-1", "1-2"} <= same or len(seen) < 3 or sum(any(n.startswith(x) or x.startswith(n) for n in year1) for x in seen) >= len(seen) / 2
+        right &= not any(short(n) in ("공통국어I", "공통수학I", "공통영어I") for s in SEMS[2:] for n, _ in terms[s][0])  # 학기 칸을 잘못 짚은 표
+        LEFT[f["id"]] = left
+        yield region, f["name"], YEARS[0], f["id"], swapped(terms), many, right, same
+
+
+def chungbuk(folder, pool):
+    """충북: 교육청 게시판의 파일. 입학 연도는 글에 적힌 것이고, 고쳐 올린 글이 있으면 나중 것만 씁니다"""
+    rows, cells, posts = listed(folder, "cb"), kept(folder, "cb", read_document, pool, 2) if listed(folder, "cb") else {}, defaultdict(list)
+    for f in rows:
+        posts[f["name"], f["year"]].append(f)
+    for (school, year), files in sorted(posts.items()):
+        newest = max(int(f["id"].split("-")[0]) for f in files)
+        mine = [(p, f["id"]) for f in files if int(f["id"].split("-")[0]) == newest for p in cells.get(f["id"], []) if p[2] and p[0] in (year, "", "전")]
+        terms, many, same, left = from_document([p for p, _ in mine]) if mine else (None, False, set(), [])
+        source = next((i for p, i in mine if p[2] is terms), files[0]["id"])
+        LEFT[source] = left
+        yield "충청북도", school, year, source, swapped(terms) if terms else "shape", many, True, same
 
 
 # ---------- 확인하고 쓰기 ----------
@@ -441,14 +579,6 @@ def credits(fix, groups):
     return low, high
 
 
-def problem(fix, groups):
-    if not fix and not groups:
-        return "빈 학기"
-    if any(n < 1 or n > len(names) for n, names in groups):
-        return "택이 과목 수보다 큼"
-    return ""
-
-
 def settled(sem, totals):
     """학점 합계로 표를 맞게 읽었는지 확인합니다. 한 학기는 보통 29학점이고 한 과목은 3~4학점이라,
     2학점 넘게 벗어나면 빠진 과목이 있을 수 있습니다. 다만 한 해 58학점, 2·3학년 116학점, 세 해 174학점이 딱 맞으면 인정합니다."""
@@ -461,12 +591,53 @@ def settled(sem, totals):
     return full([s for s in SEMS if s[0] == sem[0]], 58) or full(SEMS[2:], 116) or full(SEMS, 174)
 
 
-OFFICE = {"광주": "전남광주통합특별시교육청(광주)"}  # 교육청 이름이 "지역 + 교육청"이 아닌 곳
+NO_TABLE = {  # 표를 아예 쓰지 못한 까닭
+    "nothing": "학교가 공시한 문서에서 이 입학 연도의 3년 편제표를 글자로 찾지 못했어요. 표가 그림으로 들어 있거나 빠져 있어요.",
+    "blank": "올라온 파일에서 2·3학년 과목이 적힌 표를 글자로 찾지 못했어요.",
+    "grades": "학교가 공시한 문서에 올해 1·2·3학년이 배우는 과목만 있고, 이 입학 연도의 3년 편제표는 없어요.",
+    "shape": "표의 모양이 보통과 달라서, 앱이 어떤 과목이 한 묶음인지 제대로 읽지 못했어요."}
+WRONG_YEAR = "올라온 파일의 제목이나 내용이 {}년 입학생의 것이 아니에요. 학교가 다른 해의 파일을 올린 것 같아요."
+OLD_BOOK = "올라온 표에 예전 교육과정 과목({})이 들어 있어서, {}년 입학생의 표가 아닌 것 같아요."
+OFFICE = {"광주": "전남광주통합특별시교육청(광주)", "전남": "전남광주통합특별시교육청(전남)"}  # 교육청 이름이 "지역 + 교육청"이 아닌 곳
+REGION = {office: region for region, office in OFFICE.items()}
 ALIAS = {"건대부고": "건국대학교사범대학부속고등학교", "단대부고": "단국대학교사범대학부속고등학교", "동대부고": "동국대학교사범대학부속고등학교", "동대부여고": "동국대학교사범대학부속여자고등학교",
          "상명대부여고": "상명대학교사범대학부속여자고등학교", "서울사대부고": "서울대학교사범대학부설고등학교", "이화부고": "이화여자대학교사범대학부속이화금란고등학교", "중대부고": "중앙대학교사범대학부속고등학교",
          "홍대부고": "홍익대학교사범대학부속고등학교", "홍대부여고": "홍익대학교사범대학부속여자고등학교", "부산사범대학부설고등학교": "부산대학교사범대학부설고등학교"}
 SHORT = [(r"여고$", "여자고등학교"), (r"외고$", "외국어고등학교"), (r"예고$", "예술고등학교"), (r"공고$", "공업고등학교"),
          (r"외대부설고$", "외국어대학교부설고등학교"), (r"동대사대", "동국대학교사범대학"), (r"고$", "고등학교")]
+
+
+def judge(terms, same, year2):
+    """학기마다 채울지, 채우되 조심할 점을 적을지, 비워 두고 까닭을 적을지. same: 학교가 적은 학점 합계와 똑같은 학기, 합계가 적혀 있지 않은 지역은 None.
+    → {학기: (지정, 그룹, 학점, 조심할 점)}, {학기: (까닭, 표에 적힌 대로의 지정과 그룹)}"""
+    good, gaps = {}, {}
+    totals = {sem: credits(t["fix"], [g for g in t["groups"] if g[0]]) for sem, t in terms.items()}
+    exact = [totals[s][0] for s in SEMS if totals.get(s) and totals[s][0] == totals[s][1] and not terms[s]["bad"]]
+    whole = sum(exact) if len(exact) == 6 else None  # 3년 합계
+    for sem in SEMS:
+        t, read = terms.get(sem), totals.get(sem)
+        if not t or not t["fix"] and not t["groups"]:
+            gaps[sem] = (why("empty"), None)
+            continue
+        draft, care = (t["fix"], t["groups"]), []
+        if t["bad"]:
+            gaps[sem] = (why(*t["bad"]), draft)
+        elif same is not None and sem not in same:
+            gaps[sem] = (wrong_sum(t["fix"], t["groups"], read, t["told"]) if read else odd_sum(None), draft)
+        elif same is None and read and not 22 <= read[0] <= read[1] <= 34:
+            gaps[sem] = (wrong_sum(t["fix"], t["groups"], read), draft)
+        else:
+            if same is None and not settled(sem, totals):
+                care.append(odd_sum(read, whole))
+            if sem[0] == "2":  # 나이스 시간표와 견주어 봅니다. 열 수 있는 과목을 모두 적은 표도 있어 거꾸로도 봅니다
+                seen = {plain(re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", s)) for s in year2[sem].split("|")}
+                mine = [plain(n) for n, _ in t["fix"] + [x for _, g in t["groups"] for x in g]]
+                if len(seen) >= 10 and sum(any(x.startswith(n) for x in seen) for n in mine) < len(mine) * 0.5:  # "경제A경제"처럼 반이 붙은 이름이 있습니다
+                    mine = [plain(p) for n in mine for p in n.split("↔")]
+                    if sum(any(x.startswith(n) for n in mine) for x in seen) < len(seen) * 0.5:
+                        care.append(OTHER)
+            good[sem] = (*draft, read, " ".join(care))
+    return good, gaps
 
 
 def main(folder):
@@ -482,56 +653,56 @@ def main(folder):
             if (office, name) in schools:
                 return schools[office, name]
 
-    why, out, count, many = Counter(), [], Counter(), set()
+    skip, tables, count = Counter(), defaultdict(list), Counter()
     with Pool() as pool:
-        # same: 표에 적힌 학점 합계와 똑같이 읽은 학기. 합계가 적혀 있지 않은 지역은 None
-        for region, name, year, source, terms, mixed, titled, same in [*gyeonggi(folder, pool), *jeonbuk(folder, pool), *incheon(folder, pool), *grids(folder, pool), *busan(folder, pool)]:
-            school = find(region, name)
-            if year not in YEARS or not school or school[4] not in ("일반고", "자율고"):  # 특성화고·특목고는 학과마다 표가 달라 넣지 않습니다
-                why[f"{region}: " + ("앱에 없는 학교" if not school else "특성화고·특목고" if year in YEARS else "다른 입학 연도")] += 1
-                continue
-            if mixed:
-                many.add(school[2])
-            old = max((sum(plain(n) in OLD for n, _ in t[0] + [x for _, g in t[1] for x in g]) for t in terms.values() if not isinstance(t, str)), default=0)
-            if not titled or old > 2:
-                why[f"{region}: " + ("예전 교육과정 과목이 들어 있음" if titled else "제목의 입학 연도가 다름")] += 1
-                print("뺌", name, year, source, "예전 교육과정" if titled else "제목의 입학 연도가 다름")
-                continue
-            good, broken = {}, 0
-            totals = {sem: credits(*t) for sem, t in terms.items() if not isinstance(t, str)}
-            for sem in SEMS:
-                t = terms.get(sem, "학기를 찾지 못함")
-                bad = t if isinstance(t, str) else problem(*t)
-                broken += bool(bad) and sem[0] != "1"
-                if not bad and sem[0] == "2":  # 나이스 시간표와 견주어 거의 다른 표면 넣지 않습니다
-                    seen = {plain(re.sub(r"^\s*(\[[^\]]*\]\s*)+", "", s)) for s in school[7 if sem == "2-1" else 8].split("|")}
-                    mine = [plain(n) for n, _ in t[0] + [x for _, g in t[1] for x in g]]
-                    if region == "부산광역시":  # 열 수 있는 과목을 모두 적은 표라서, 시간표의 과목이 표에 들어 있는지 거꾸로 봅니다
-                        mine = [plain(p) for n in mine for p in n.split("↔")]
-                        few = sum(any(x.startswith(n) for n in mine) for x in seen) < len(seen) * 0.5
-                    else:
-                        few = sum(any(x.startswith(n) for x in seen) for n in mine) < len(mine) * 0.5  # "경제A경제"처럼 반이 붙은 이름이 있습니다
-                    if len(seen) >= 10 and few:
-                        bad, broken = "시간표와 많이 다름", broken + 1
-                if not bad and (sem not in same if same is not None else not settled(sem, totals)):
-                    bad = "학점 합계가 맞지 않음"
-                if bad:
-                    why[f"{region} {sem}: {bad}"] += 1
+        for order, read in enumerate((gyeonggi, jeonbuk, incheon, grids, busan, chungbuk, disclosed)):
+            for region, name, year, source, terms, mixed, titled, same in read(folder, pool):
+                school = find(region, name)
+                if year not in YEARS or not school or school[4] not in ("일반고", "자율고"):  # 특성화고·특목고는 학과마다 표가 달라 넣지 않습니다
+                    skip[f"{region}: " + ("앱에 없는 학교" if not school else "특성화고·특목고" if year in YEARS else "다른 입학 연도")] += 1
+                    continue
+                if isinstance(terms, str):
+                    good, gaps = {}, {"": (NO_TABLE[terms], None)}
                 else:
-                    good[sem] = t
-            upper = sum(s[0] != "1" for s in good)
-            if broken > 1 and same is None or not upper:  # 2·3학년 네 학기 가운데 둘 이상 읽지 못했으면 표 전체를 믿기 어렵습니다
-                why[f"{region}: 두 학기 이상 읽지 못함"] += 1
-                continue
-            count[region, year, f"{upper}학기"] += 1
-            for sem, (fix, groups) in good.items():
-                low, high = totals[sem]
-                out.append([region, school[1], school[2], year, sem, "|".join(n for n, _ in fix), ";".join(f"{n}:" + "|".join(x for x, _ in g) for n, g in groups),
-                            f"{low:g}" if low == high else "", source])
-    out = [[*r, "예" if r[2] in many else ""] for r in out]
+                    old = max(({n for n, _ in t["fix"] + [x for _, g in t["groups"] for x in g] if plain(n) in OLD or "2015" in n} for t in terms.values()), key=len, default=())
+                    good, gaps = judge(terms, same, {"2-1": school[7], "2-2": school[8]}) if titled and len(old) < 3 else ({}, {"": (WRONG_YEAR.format(year) if not titled else OLD_BOOK.format(those(sorted(old)), year), None)})
+                upper = [s for s in good if s[0] != "1"]
+                tables[school[2], year].append(dict(rank=(len(upper), -sum(bool(good[s][3]) for s in upper), -order), region=region, school=school, source=source, mixed=mixed, good=good, gaps=gaps))
+    # 그림으로 올라오거나 표가 끊긴 원본을 눈으로 보고 옮긴 학기와, 원본을 열어 확인한 까닭
+    hand = defaultdict(dict)
+    with open(ROOT / "data" / "plan_hand.csv", encoding="utf-8", newline="") as f:
+        for code, _, year, sem, fix, groups, credit, text, _ in list(csv.reader(f))[1:]:
+            hand[code, year][sem] = (fix, groups, credit, text)
+    out, blank, many = [], [], set()
+    for (code, year), found in sorted(tables.items()):  # 같은 입학 연도의 표가 여러 곳에 있으면 채울 수 있는 학기가 많은 것, 같으면 교육청에 낸 것
+        best = max(found, key=lambda x: x["rank"])
+        name, seen = best["school"][1], hand.get((code, year), {})
+        copied = [s for s, x in seen.items() if s and s not in best["good"] and not x[3]]
+        upper = best["rank"][0] + len(copied)
+        count[best["region"], year, upper] += 1
+        if best["mixed"]:
+            many.add(code)
+        packed = lambda fix, groups: ["|".join(n for n, _ in fix), ";".join(f"{n}:" + "|".join(x for x, _ in g) for n, g in groups)]
+        if upper:
+            for sem, (fix, groups, read, care) in best["good"].items():
+                out.append([best["region"], name, code, year, sem, *packed(fix, groups), f"{read[0]:g}" if read and read[0] == read[1] else "", best["source"], care])
+        out += [[best["region"], name, code, year, sem, *seen[sem][:3], best["source"], ""] for sem in copied]
+        if not upper and (len([s for s, g in best["gaps"].items() if s[:1] in ("2", "3") and g[0] == why("empty")]) == 4 or seen.get("", ("",) * 4)[3]):
+            best["gaps"] = {"": (NO_TABLE["blank"], None)}
+        stray = [n for n in dict.fromkeys(LEFT.get(best["source"], [])) if len(n) < 25 and not re.match(r"[*※☞]|과목명", n)] if upper else []
+        if stray:
+            blank.append([best["region"], name, code, year, "+", f"「{those(stray, 6)}」{last(stray[-1], '은', '는')} 어느 학기의 어느 묶음인지 표에서 알 수 없어 넣지 못했어요.", "", "", best["source"]])
+        for sem, (text, draft) in best["gaps"].items():
+            text = seen.get(sem, ("",) * 4)[3] or text
+            if sem[:1] != "1" and sem not in copied and not (sem == "" and len(copied) == 4):
+                blank.append([best["region"], name, code, year, sem, text, *(packed(*draft) if draft and any(n for n, _ in draft[1]) else ["", ""]), best["source"]])
+    out = [[*r[:9], "예" if r[2] in many else "", r[9]] for r in out]
     out.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4]))
     with open(ROOT / "data" / "plans.csv", "w", encoding="utf-8-sig", newline="") as f:
-        csv.writer(f, lineterminator="\n").writerows([["지역", "학교", "학교 코드", "입학 연도", "학기", "지정 과목", "선택 그룹(고르는 수:과목)", "학점", "원본 파일 번호", "학과·과정이 여럿"], *out])
+        csv.writer(f, lineterminator="\n").writerows([["지역", "학교", "학교 코드", "입학 연도", "학기", "지정 과목", "선택 그룹(고르는 수:과목)", "학점", "원본 파일 번호", "학과·과정이 여럿", "조심할 점"], *out])
+    blank.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4]))
+    with open(ROOT / "data" / "plan_gaps.csv", "w", encoding="utf-8-sig", newline="") as f:  # 비워 둔 학기와 까닭. 학기가 비어 있으면 그 입학 연도 전체, "+"는 채웠지만 함께 알려 줄 것입니다
+        csv.writer(f, lineterminator="\n").writerows([["지역", "학교", "학교 코드", "입학 연도", "학기", "까닭", "지정 과목", "선택 그룹(고르는 수:과목, 모르면 0)", "원본 파일 번호"], *blank])
     # 학교가 적은 고르는 조건. 대구는 비고 칸이 좁아 끊긴 낱말을 다른 학교 글을 보고 잇습니다
     words, rows = lexicon([t for area, l in SAID.values() for t in l for t in (t.split("\n") if area == "dg" else [t])]), []
     for source, school, year in sorted({(r[8], r[1], r[3]) for r in out if r[8] in SAID}, key=lambda x: (x[1], x[2])):
@@ -542,11 +713,12 @@ def main(folder):
     with open(ROOT / "data" / "plan_said.csv", "w", encoding="utf-8", newline="") as f:
         csv.writer(f, lineterminator="\n").writerows([["원본 파일 번호", "학교", "입학 연도", "학교가 적은 조건 (원문에서 추림)"], *rows])
     print("조건을 옮긴 표", len(rows))
-    print("쓴 줄", len(out), "| 학교", len({r[2] for r in out}), "| 학과·과정이 여럿인 학교", len({r[1] for r in out if r[-1]}), sorted({r[1] for r in out if r[-1]}))
+    print("쓴 줄", len(out), "| 학교", len({r[2] for r in out}), "| 학과·과정이 여럿인 학교", len({r[1] for r in out if r[9]}), "| 조심할 점을 적은 학기", sum(bool(r[10]) for r in out), "| 비운 학기", len(blank))
+    print("지역, 입학 연도, 채운 2·3학년 학기 수, 학교 수")
     for k, v in sorted(count.items()):
         print("  ", *k, v)
-    print("뺀 까닭")
-    for k, v in sorted(why.items()):
+    print("넣지 않은 표")
+    for k, v in sorted(skip.items()):
         print("  ", k, v)
 
 

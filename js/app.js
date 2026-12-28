@@ -284,18 +284,27 @@ const SOURCES = [
   { at: "전남광주", name: "광주", home: ["광주 교육과정 편성표 게시판", "https://cic.jge.go.kr/xboard/board.php?tbnum=60"], from: "전남광주통합특별시교육청", kind: "게시글", url: (f) => { const [board, post] = f.split("-"); return `https://cic.jge.go.kr/xboard/board.php?mode=view&number=${post}&tbnum=${board}`; } },
   { at: "경기", name: "경기", home: ["경기고교학점제 지원센터", "https://more.goe.go.kr/hagjeomje/subList/30300002494"], from: "경기도교육청", kind: "PDF", url: (f) => `https://more.goe.go.kr/hagjeomje/module/upload/file/fileDown.do?atchFileId=${f}&fileSn=0` },
   { at: "전북", name: "전북", home: ["전북 고교학점제 지원시스템", "https://www.jbecredit.kr/school/curriculum/list"], from: "전북특별자치도교육청", kind: "엑셀", url: (f) => `https://www.jbecredit.kr/school/curriculum/excel/${f}` },
+  { at: "충청북도", name: "충북", home: ["충북 교육과정 편성표 게시판", "https://www.cbe.go.kr/cutis/ad/func/edcCrse/edcCrseMngList.do?edcCrseOperSe=5&mi=10115"], from: "충청북도교육청", kind: "학교를 고르면 엑셀" },
   { at: "경상남도", name: "경남", home: ["경남 고교학점제", "https://www.gne.go.kr/h-creditsystem/education/schul/BD_selectSchulBbsMap.do"], from: "경상남도교육청", kind: "학교를 고르면 PDF", },
 ];
-const AREAS = SOURCES.map((s) => s.name).join("·");
-const sourceOf = (file, year) => { const s = SOURCES.find((x) => offer.region.startsWith(x.at)); return { ...s, url: s.url ? s.url(file, year) : s.home[1] }; };
-const original = (year, label) => { const s = sourceOf(plans[st.school][year].f, year); return `<a class="link" href="${s.url}" target="_blank" rel="noopener">${label}(${s.kind})</a>`; };
+/** 나머지 시도와 교육청에 편제표가 없는 학교는 학교알리미에 공시된 문서에서 가져왔습니다. 파일 번호가 학교알리미의 학교 번호(8자리-4자리-…)입니다 */
+const DISCLOSED = { home: ["학교알리미", "https://www.schoolinfo.go.kr/Main.do"], kind: "학교알리미", url: (f) => `https://www.schoolinfo.go.kr/ei/ss/Pneiss_b01_s0.do?SHL_IDF_CD=${f}` };
+const sourceOf = (file, year) => { const s = /^[0-9a-f]{8}-/.test(file) ? DISCLOSED : SOURCES.find((x) => offer.region.startsWith(x.at)); return { ...s, gave: s.from ? `${s.from}에 낸` : "학교알리미에 공시한", url: s.url ? s.url(file, year) : s.home[1] }; };
+/** 원본으로 가는 단추. 파일로 바로 가면 "받기", 화면이 열리면 "보기", 학교를 골라야 하면 "찾기" */
+const original = (year, before = "") => { const s = sourceOf(plans[st.school][year].f, year); return `<a class="link" href="${s.url}" target="_blank" rel="noopener">${before}원본 ${/^(PDF|엑셀)$/.test(s.kind) ? "받기" : /표|글/.test(s.kind) ? "보기" : "찾기"}(${s.kind})</a>`; };
+/** 비워 둔 학기의 까닭과, 채웠지만 조심해서 볼 학기 */
+const reasons = (p, lack, filled) => {
+  const line = (t, text) => `<li><b>${E.TERM_LABEL[t]}</b> ${esc(text)}</li>`, list = (title, items) => (items.length ? `<h4 class="whyhead">${title}</h4><ul class="whys">${items.join("")}</ul>` : "");
+  return (p.whole ? `<p class="must">${esc(p.whole)}</p>` : list("비워 둔 학기와 까닭", lack.map((t) => line(t, p.why[t] || "원본에서 이 학기를 찾지 못했어요."))))
+    + list("채웠지만 확인할 점", [...filled.filter((t) => p.care[t]).map((t) => line(t, p.care[t])), ...(p.care[""] && filled.length ? [`<li>${esc(p.care[""])}</li>`] : [])]);
+};
 
 /** 편제표를 불러오기 전과 후에 똑같이 알려 줄 것 */
-const planNotes = (p, lack) => [
-  lack.length && `${say(lack)}는 표를 확실히 읽지 못해서 비워 뒀어요. 원본을 보고 직접 넣어 주세요.`,
+const planNotes = (p) => [
   p.swap.length && `${p.swap.map((x) => x.join("↔")).join(", ")}${E.josa(p.swap.at(-1).at(-1), "은/는").slice(-1)} 반마다 학기가 바뀔 수 있어서 한 학기에 하나씩 넣었어요.`,
   p.note && `학교가 표에 덧붙인 조건: ${p.note}`,
-  sourceOf("").wide && "열 수 있는 과목을 모두 적은 표예요. 신청한 학생이 적은 과목은 열리지 않을 수 있어요.",
+  !sourceOf(p.file).from && "원본은 학교알리미 공시정보의 「학교교육과정 편성·운영 및 평가에 관한 사항」에 붙은 파일이에요.",
+  sourceOf(p.file).wide && "열 수 있는 과목을 모두 적은 표예요. 신청한 학생이 적은 과목은 열리지 않을 수 있어요.",
   p.many && "학과나 과정마다 편제표가 다른 학교예요. 여기에는 보통과(일반 과정) 표만 있으니, 다른 학과라면 원본을 보고 직접 넣어 주세요.",
 ].filter(Boolean);
 
@@ -314,27 +323,39 @@ function planCard() {
   if (!years) return "";
   const button = (y, label, kind) => `<button type="button" class="btn ${kind}" data-plan="${y}" data-f="plan|${y}">${label}</button>`;
   const lack = [...new Set(Object.values(plans).flatMap(Object.keys))].filter((y) => !years[y]).sort(); // 다른 학교에는 있는데 이 학교에는 없는 입학 연도
-  if (!now) return `<div class="official"><div><h3>우리 학교 편제표로 선택 그룹 채우기</h3><p>학교가 ${sourceOf("").from}에 낸 3년 편제표가 있어요. 입학 연도를 고르면 내용을 먼저 보여 드려요.${lack.length ? ` ${lack.join("·")}년 입학생 것은 아직 넣지 못했어요.` : ""}</p></div>
-    <div class="acts">${Object.keys(years).map((y) => button(y, `${y}년 입학`, "main")).join("")}</div></div>`;
+  const full = Object.keys(years).filter((y) => E.TERMS.some((t) => t[0] !== "1" && years[y].t[t])), none = Object.keys(years).filter((y) => !full.includes(y)); // none: 원본은 있지만 채우지 못한 해
+  if (!now && !full.length) return `<div class="official on"><div><h3>우리 학교 편제표는 채우지 못했어요</h3>${none.map((y) => { const p = E.planRules(model, years[y]); return `<p>${none.length > 1 ? `${y}년 입학생: ` : ""}${esc(p.whole || "표에 적힌 숫자가 맞지 않거나 고르는 수가 분명하지 않아요. 학기마다의 까닭을 볼 수 있어요.")}</p>`; }).join("")}<p>원본을 보고 선택 그룹을 직접 만들어 주세요.</p></div>
+    <div class="acts">${none.map((y) => original(y, none.length > 1 ? `${y}년 ` : "")).join(" ")}${none.filter((y) => !years[y].x?.[""]).map((y) => button(y, none.length > 1 ? `${y}년 까닭 보기` : "까닭 보기", "quiet")).join("")}</div></div>`;
+  if (!now) return `<div class="official"><div><h3>우리 학교 편제표로 선택 그룹 채우기</h3><p>학교가 ${sourceOf(years[full[0]].f).gave} 3년 편제표가 있어요. 입학 연도를 고르면 내용을 먼저 보여 드려요.${lack.length ? ` ${lack.join("·")}년 입학생 것은 아직 넣지 못했어요.` : ""}</p></div>
+    <div class="acts">${full.map((y) => button(y, `${y}년 입학`, "main")).join("")}${none.map((y) => button(y, `${y}년 입학 (못 채운 까닭)`, "quiet")).join("")}</div></div>`;
   const left = now.left.filter((t) => active().includes(t)), changed = left.filter((t) => st.rules[t]);
-  const notes = ["학교 계획이라 실제로 열리는 과목은 바뀔 수 있어요.", changed.length && `직접 고친 학기: ${say(changed)}.`, ...planNotes(now, now.lack.filter((t) => active().includes(t) && !st.rules[t]))].filter(Boolean);
-  const more = Object.keys(years).flatMap((y) => (!now.years.includes(y) ? [button(y, `${y}년 입학생 것 보기`, "quiet")] : left.length ? [button(y, `${now.years.length > 1 ? `${y}년 것 ` : ""}다시 불러오기`, "quiet")] : []));
-  return `<div class="official on"><div><h3>${planName()}를 쓰고 있어요</h3><p>${esc(notes.join(" "))}</p></div>
-    <div class="acts">${now.years.map((y) => original(y, `${now.years.length > 1 ? `${y}년 ` : ""}원본`)).join(" ")}${more.join("")}</div></div>`;
+  const notes = ["학교 계획이라 실제로 열리는 과목은 바뀔 수 있어요.", changed.length && `직접 고친 학기: ${say(changed)}.`, ...planNotes(now)].filter(Boolean);
+  const open = now.lack.filter((t) => active().includes(t) && !st.rules[t]);
+  const more = Object.keys(years).flatMap((y) => (!now.years.includes(y) ? [button(y, `${y}년 입학생 것 ${full.includes(y) ? "보기" : "못 채운 까닭"}`, "quiet")] : left.length ? [button(y, `${now.years.length > 1 ? `${y}년 것 ` : ""}다시 불러오기`, "quiet")] : []));
+  return `<div class="official on"><div><h3>${planName()}를 쓰고 있어요</h3><p>${esc(notes.join(" "))}</p>${reasons(now, open, now.same.filter((t) => active().includes(t)))}</div>
+    <div class="acts">${now.years.map((y) => original(y, now.years.length > 1 ? `${y}년 ` : "")).join(" ")}${more.join("")}</div></div>`;
 }
 
 function openPlan(year) {
-  const p = E.planRules(model, plans[st.school][year]), d = $("#detail"), from = sourceOf(p.file).from;
+  const p = E.planRules(model, plans[st.school][year]), d = $("#detail"), { gave } = sourceOf(p.file);
   // 직접 만든 그룹이 바뀌면 미리 알려 줍니다. 다른 해의 편제표에서 온 그룹은 바뀌는 것이 당연합니다
   const own = E.TERMS.filter((t) => st.rules[t] && p.rules[t] && !E.sameRule(st.rules[t], p.rules[t]) && !now?.same.includes(t));
   const known = [...new Set(["2-1", "2-2"].flatMap((t) => Object.keys(p.rules[t]?.set || {})))].filter((n) => !model.byName.get(n).extra), seen = known.filter(offer.has).length;
-  const notes = [...planNotes(p, p.lack), !offer.missing.length && known.length && `편제표의 2학년 과목 ${known.length}개 가운데 ${seen}개가 ${model.year}학년도 2학년 시간표에도 있어요.`].filter(Boolean);
+  const some = E.TERMS.some((t) => t[0] !== "1" && p.rules[t]);
+  const notes = [...planNotes(p), some && !offer.missing.length && known.length && `편제표의 2학년 과목 ${known.length}개 가운데 ${seen}개가 ${model.year}학년도 2학년 시간표에도 있어요.`].filter(Boolean);
   d.className = "";
   // 내용이 길 때 아래 버튼으로 초점이 가면 제목이 밀려 올라가므로, 제목에 초점을 둡니다
-  d.innerHTML = `<h3 id="d-title" tabindex="-1" autofocus>${year}년 입학생 편제표</h3><p class="lead">${esc(offer.name)}가 ${from}에 낸 계획이에요. 실제로 열리는 과목은 바뀔 수 있으니 ${original(year, "원본")}과 견주어 보세요.</p>
-    <dl>${summary(p.rules)}</dl>${notes.map((x) => `<p class="must">${esc(x)}</p>`).join("")}${own.length ? `<p class="warnline">불러오면 직접 만든 ${say(own)} 그룹이 편제표대로 바뀌어요.</p>` : ""}
-    <div class="acts"><button type="button" class="btn main" data-load="${year}">불러오기</button><button type="button" class="btn quiet" data-close>닫기</button></div>`;
+  d.innerHTML = `<h3 id="d-title" tabindex="-1" autofocus>${year}년 입학생 편제표</h3><p class="lead">${esc(offer.name)}가 ${gave} 계획이에요. 실제로 열리는 과목은 바뀔 수 있으니 원본과 견주어 보세요. ${original(year)}</p>
+    <dl>${summary(p.rules)}</dl>${reasons(p, p.lack, E.TERMS.filter((t) => p.rules[t]))}${notes.map((x) => `<p class="must">${esc(x)}</p>`).join("")}${own.length ? `<p class="warnline">불러오면 직접 만든 ${say(own)} 그룹이 편제표대로 바뀌어요.</p>` : ""}
+    <div class="acts">${some ? `<button type="button" class="btn main" data-load="${year}">불러오기</button>` : ""}<button type="button" class="btn quiet" data-close>닫기</button></div>`;
   d.showModal();
+}
+
+/** 비워 둔 학기에 원본에 적힌 대로 옮겨 둔 그룹. 편제표를 불러왔거나, 채운 학기가 하나도 없는 해가 하나뿐일 때 */
+function draftOf(t) {
+  const years = st.example ? {} : plans[st.school] || {}, only = Object.keys(years);
+  const p = now || (only.length === 1 ? { ...E.planRules(model, years[only[0]]), years: only } : null);
+  return p?.lack.includes(t) && p.drafts[t] ? { ...p.drafts[t], from: { year: p.years[0], text: p.why[t] } } : null;
 }
 
 function loadPlan(year) {
@@ -371,7 +392,8 @@ function board(recs) {
       const rest = listed.filter((n) => !picked.includes(n) && !recd.includes(n) && !past.has(n)).sort(byGroup), ready = !now && !st.example && plans[st.school];
       const tip = t[0] === "1" ? "1학년에 고르는 과목이 있으면 편제표를 보고 넣어 주세요. 공통 과목은 넣지 않아도 돼요."
         : ready ? "위에서 입학 연도를 고르면 한꺼번에 채워져요. 직접 만들어도 돼요."
-          : `${now?.lack.includes(t) ? "이 학기는 편제표를 확실히 읽지 못했어요. 원본에 " : "편제표에 "}"택 2"처럼 적힌 묶음을 넣으면 그 안에서 추천해요.`;
+          : now?.lack.includes(t) ? `${esc(now.whole || now.why[t] || "원본에서 이 학기를 찾지 못했어요.")} ${draftOf(t) ? "표에 적힌 대로 옮겨 두었으니, 원본과 견주어 고친 뒤 저장해 주세요." : "원본을 보고 직접 넣어 주세요."}`
+          : `편제표에 "택 2"처럼 적힌 묶음을 넣으면 그 안에서 추천해요.`;
       return `<div class="term"><header><h3>${name}</h3><span>${picked.length ? `${picked.length}과목 담음` : "아직 그룹이 없어요"}</span></header>${gap}
         <div class="ask"><p>${tip}</p><button type="button" class="btn${ready ? "" : " main"}" data-rule="${t}" data-f="rule|${t}">선택 그룹 만들기</button></div>
         <ul class="subs">${picked.map((n) => row(n, t, why.get(n))).join("")}</ul>${g3 ? `<p class="must">${GRADE3}</p>` : ""}${more(`r${t}`, g3 ? "학교에 확인할 관련 과목" : "진로와 관련된 과목", recd.filter(ok))}${more(`v${t}`, "고급 과목 더보기", hard.filter(ok))}${more(`A${t}`, WALL, stuck)}${more(`o${t}`, "이 학기에 열리는 다른 과목", rest)}</div>`;
@@ -427,7 +449,7 @@ function board(recs) {
   const kept = said.length ? `<p class="note" role="status">${said.join("<br>")}</p>` : "";
   // 예전에 저장한 예시(x=1)의 그룹은 지어낸 값이고, 지금 예시는 실제 편제표입니다
   const sample = st.example ? `<p class="note">둘러보기용 예시예요. 그룹과 숫자는 지어낸 값이라 ${esc(offer.name)}의 실제 편제와 달라요. "그룹 고치기"로 바꿀 수 있어요.</p>`
-    : demo === st.school ? `<p class="note">둘러보기용 예시예요. ${now ? `${esc(offer.name)}가 교육청에 낸 실제 편제표를 썼어요. ` : ""}우리 학교는 맨 위에서 고를 수 있어요.</p>` : "";
+    : demo === st.school ? `<p class="note">둘러보기용 예시예요. ${now ? `${esc(offer.name)}의 실제 편제표를 썼어요. ` : ""}우리 학교는 맨 위에서 고를 수 있어요.</p>` : "";
   const year1 = E.learned(st.rules, offer).sort(byGroup), told = new Set(E.learned(st.rules)), given = new Set(now ? E.learned(now.rules) : []);
   const taken = year1.length ? `<p class="must">1학년에 배우는 과목: ${year1.map((n) => (given.has(n) || !told.has(n) ? links([n]) : `${esc(n)} <button type="button" class="link" data-learned="${esc(n)}" aria-label="${esc(n)} 1학년에 배우는 과목에서 빼기">빼기</button>`)).join(", ")}${year1.some((n) => !told.has(n)) ? ` <small>(올해 ${model.year}년 1학년이 모두 배우는 과목이라 2·3학년 추천에서 뺐어요)</small>` : ""}</p>` : "";
   const voc = offer.kind === "특성화고" ? `<p class="note">특성화고는 전문교과 비중이 커서, 이 추천은 보통교과 중심으로만 봐 주세요.</p>` : "";
@@ -532,11 +554,11 @@ function info(name) {
   // 안내서에 없거나 일부 학교만 여는 과목은 어떤 학교가 여는지 함께 적습니다
   const seen = s.extra || s.adv ? E.openedBy(model, name) : [], plan = s.extra || s.adv ? E.plannedBy(model, plans, name) : { n: 0 };
   const who = [seen.length && `전국 2학년 시간표에서 ${seen.reduce((a, [, n]) => a + n, 0)}곳: ${seen.map(([type, n]) => `${type} ${n}`).join(", ")}`,
-    plan.n && `${AREAS} 편제표에서 ${plan.of}곳 중 ${plan.n}곳 (${plan.grades.map((y) => `${y}학년`).join("·")})`].filter(Boolean);
+    plan.n && `편제표가 있는 학교 ${plan.of.toLocaleString()}곳 중 ${plan.n}곳 (${plan.grades.map((y) => `${y}학년`).join("·")})`].filter(Boolean);
   const rows = [
     ["구분", s.extra ? "선택 과목 안내서에 없는 과목" : `${s.group} · ${typeTag(s)}`],
     ["우리 학교", here.join("<br>") || nowhere],
-    (s.extra || s.adv) && ["여는 학교", who.map(esc).join("<br>") || `전국 2학년 시간표와 ${AREAS} 편제표에서 찾지 못했어요.`],
+    (s.extra || s.adv) && ["여는 학교", who.map(esc).join("<br>") || "전국 2학년 시간표와 학교 편제표에서 찾지 못했어요."],
     !s.extra && ["성적", s.adv ? "고급 과목이라 학교에 확인해 주세요" : s.group === "교양" ? "이수 여부만 적어요 (석차등급 없음)" : noRank ? "성취도로 평가해요 (석차등급 없음)" : "성취도와 석차등급(5등급)을 함께 적어요"],
     model.before(name).length && ["먼저", link(model.before(name))],
     model.after(name).length && ["다음", link(model.after(name))],
@@ -563,7 +585,7 @@ const MUST = "모두 듣는 학교가 많은 과목";
 const subjectOrder = (a, b) => model.rank(a) - model.rank(b);
 
 function openRule(t) {
-  const now = st.rules[t] || { n: [null], set: {} };
+  const copy = st.rules[t] ? null : draftOf(t), now = st.rules[t] || copy || { n: [null], set: {} };
   const recs = E.recommend(model, { offer, dept, targets: chosen, rules: st.rules });
   // 1학년과 3학년은 시간표가 없습니다. 넣을 만한 과목은 학교 과목과 섞이지 않게 따로 둡니다
   const base = t[0] !== "2" ? [] : [...(t === "2-1" ? offer.s1 : offer.s2)], blind = t[0] === "3" || (t[0] === "2" && offer.missing.includes(+t[2]));
@@ -573,7 +595,7 @@ function openRule(t) {
   // 이름을 칠 때 뜨는 목록. 과목을 누를 때마다 다시 만들지 않게 창 밖에 둡니다
   if (!$("#allsubjects")) document.body.append(Object.assign(document.createElement("datalist"), { id: "allsubjects" }));
   $("#allsubjects").innerHTML = "";
-  draft = { t, rule: { n: [...now.n], set: { ...now.set } }, base: [...new Set([...base.filter((n) => !past.has(n)), ...st.plan[t]])], hint, lists: blind ? listsFor(t, past) : null, past, gone: base.filter((n) => past.has(n) && !now.set[n]), sel: new Set(), tried: false, last: null, said: "" };
+  draft = { t, rule: { n: [...now.n], set: { ...now.set } }, base: [...new Set([...base.filter((n) => !past.has(n)), ...st.plan[t]])], hint, lists: blind ? listsFor(t, past) : null, past, gone: base.filter((n) => past.has(n) && !now.set[n]), sel: new Set(), tried: !!copy, last: null, said: "", copy: copy?.from };
   drawRule();
   // 처음 한 번은 전국 시간표를 세느라 조금 걸리므로, 창을 먼저 띄우고 채웁니다
   setTimeout(() => { $("#allsubjects").innerHTML = E.suggestable(model, offer, plans, t[0] === "1").map((n) => `<option value="${esc(n)}">`).join(""); });
@@ -634,8 +656,8 @@ function drawRule(focus) {
   d.className = "wide";
   d.innerHTML = `<div class="dhead"><h3 id="d-title">${E.TERM_LABEL[t]} 선택 그룹</h3><button type="button" class="x" data-close aria-label="저장하지 않고 닫기">✕</button></div>
     <div class="edit"><section class="tray${lists ? " long" : ""}" data-drop="free"><header><h4>과목 ${free.length ? `<small>${free.length}개 남음</small>` : lists ? `<small>우리 학교 편제표에 있는 것만 넣으세요</small>` : ""}</h4>${free.length > 1 ? `<button type="button" class="btn small" data-split data-f="split">교과별로 묶기</button>` : ""}</header>
-      ${bare && !lists ? adder : ""}${jump}${tray || (bare ? "" : `<p class="drophere">${names.length ? "모두 나눴어요" : "아래에서 과목을 추가해 주세요"}</p>`)}${maybe}${extra}${others}${taken}${bare && !lists ? "" : adder}${lists ? `<p class="lede">과목은 ${AREAS} ${model.ref.sampled[t]}개 학교가 ${E.TERM_LABEL[t]}에 많이 여는 순서예요.</p>` : ""}</section>
-    <div class="zones">${groups}${rule.n.length < E.MAX_GROUPS ? `<button type="button" class="zone new" data-addgroup data-drop="new" data-f="g+">+ 새 그룹 만들기</button>` : ""}
+      ${bare && !lists ? adder : ""}${jump}${tray || (bare ? "" : `<p class="drophere">${names.length ? "모두 나눴어요" : "아래에서 과목을 추가해 주세요"}</p>`)}${maybe}${extra}${others}${taken}${bare && !lists ? "" : adder}${lists ? `<p class="lede">과목은 편제표가 있는 ${model.ref.sampled[t].toLocaleString()}개 학교가 ${E.TERM_LABEL[t]}에 많이 여는 순서예요.</p>` : ""}</section>
+    <div class="zones">${draft.copy ? `<p class="lede">${esc(draft.copy.text)} 원본에 적힌 대로 옮겨 두었으니, 원본과 견주어 고친 뒤 저장해 주세요. ${original(draft.copy.year)}</p>` : ""}${groups}${rule.n.length < E.MAX_GROUPS ? `<button type="button" class="zone new" data-addgroup data-drop="new" data-f="g+">+ 새 그룹 만들기</button>` : ""}
       <section class="zone must-zone" data-drop="fix"><header><h4>모두 듣는 과목<small>고르지 않고 다 같이 들어요</small></h4></header>${must.length ? `<div class="chips">${must.map(chip).join("")}</div>` : `<p class="drophere">문학처럼 지정된 과목을 놓으세요</p>`}</section></div></div>
     <div class="dfoot"><div class="movebar${sel.size ? " on" : ""}">${bar}</div><div class="acts">${st.rules[t] ? `<button type="button" class="btn quiet" data-norule>이 학기 그룹 지우기</button>` : ""}<button type="button" class="btn main" data-saverule data-f="save">저장</button></div></div>`;
   if (!d.open) d.showModal();
@@ -903,14 +925,14 @@ function notes() {
     <li>개설 과목은 ${model.year}학년도 2학년 시간표에서 4월과 10월 각 2주를 뽑은 것이에요. 빠진 과목이 있을 수 있고, 내년 편제는 달라질 수 있어요. 최종 선택은 학교 편제표와 선생님 안내를 따르세요.</li>
     <li>1학년에 배우는 과목은 올해 ${model.year}년 1학년이 모두 배우는 과목이에요. 학교 편제표를 불러오면 그 입학 연도의 편제표를 따라요.</li>
     <li>3학년 과목은 시간표로 확인할 수 없어요. 2022 개정 교육과정으로 배우는 3학년은 2027년에 처음 생겨요. 학교 편제표를 불러오거나, 없으면 직접 넣어 주세요.</li>
-    <li>불러온 학교 편제표는 학교가 교육청에 낸 계획이에요. 실제로 열리는 과목과 고르는 수는 바뀔 수 있고 잘못 읽은 곳이 있을 수 있으니 원본과 견주어 보세요. 지금은 ${AREAS}의 일반고와 자율고 것만 있어요.</li>
+    <li>불러온 학교 편제표는 학교가 교육청에 내거나 학교알리미에 공시한 계획이에요. 실제로 열리는 과목과 고르는 수는 바뀔 수 있고 잘못 읽은 곳이 있을 수 있으니 원본과 견주어 보세요. 편제표는 일반고와 자율고 것만 있고, 아직 없는 학교도 있어요.</li>
     <li>학교가 정한 필수 과목인지, 몇 과목을 고르는지는 시간표에 나오지 않아요. 학기마다 "선택 그룹 만들기"에서 넣으면 추천이 그 수에 맞춰져요.</li>
     <li>대학 권장과목은 2028학년도 기준이에요. 2027년에 입학하는 학생은 2030학년도 대입을 치르므로 바뀔 수 있어요.</li>
     <li>앞 학기에 고를 수 있던 앞 과목을 고르지 않으면(예: 생명과학 없이 세포와 물질대사) 경고하고, 3학년 과목은 고를 수 없게 표시해요. 학교에 따라 들을 수 있는 경우도 있으니 선생님께 확인하세요.</li>
     <li>학교에 없는 과목은 온라인학교나 공동교육과정으로 들을 수 있는지 학교에 물어보세요.</li></ul>
     <details><summary>자료 출처</summary><ul>
     <li>개설 과목: <a href="https://open.neis.go.kr" target="_blank" rel="noopener">나이스 교육정보 개방 포털</a> 고등학교 시간표</li>
-    <li>학교 편제표(2026·2027년 입학생): ${SOURCES.map((s) => `<a href="${s.home[1]}" target="_blank" rel="noopener">${s.home[0]}</a>`).join(", ")}</li>
+    <li>학교 편제표(2026·2027년 입학생): ${[...SOURCES, DISCLOSED].map((s) => `<a href="${s.home[1]}" target="_blank" rel="noopener">${s.home[0]}</a>`).join(", ")}</li>
     <li>대학별 권장과목: 연세대·고려대·한양대·중앙대·경희대·서울시립대·건국대·동국대·부산대는 대학 안내와 대입정보포털 어디가 자료(대학 카드에 근거 표시), 그 밖의 대학은 아래 안내서</li>
     <li>과목 소개: 서울특별시교육청교육연구정보원 <a href="https://www.data.go.kr/data/15175622/fileData.do" target="_blank" rel="noopener">「과목선택길라잡이 선택과목 안내」</a>(공공데이터포털)</li>
     <li>학과별 관련 과목: 서울특별시교육청교육연구정보원 「2026학년도 입학생을 위한 2022 개정 교육과정 선택 과목 안내서」</li>

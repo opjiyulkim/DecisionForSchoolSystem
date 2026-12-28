@@ -67,6 +67,7 @@ h2 { font-size: 1.6rem; font-weight: 800; letter-spacing: -.03em; margin: 0; lin
 /* 교육청에 올라온 학교 편제표. 아직 불러오지 않았으면 노랑(지금 할 일), 불러온 뒤에는 흰 바탕 */
 .official { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 28px; margin: 0 0 22px; padding: 16px 18px; background: var(--sign); border: 2px solid var(--ink); border-radius: 6px; }
 .official > div:first-child { flex: 1 1 340px; } .official h3 { margin: 0; font-size: 1.2rem; font-weight: 800; letter-spacing: -.02em; } .official p { margin: 3px 0 0; }
+.whys { margin: 2px 0 8px; padding: 0 0 0 18px; font-size: .92rem; } .whys li { margin: 4px 0; } .whyhead { margin: 12px 0 0; font-size: .95rem; font-weight: 750; }
 .official.on { background: var(--paper); border: 1.5px solid var(--line); padding: 14px 18px; gap: 4px 28px; } .official.on h3 { font-size: 1.05rem; } .official.on p { color: var(--soft); font-size: .92rem; } .official.on .btn { padding: 8px 6px; } .official.on .acts { gap: 4px 14px; }
 
 /* 학기 판: 정거장들이 한 노선에 놓입니다 */

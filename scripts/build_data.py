@@ -159,7 +159,10 @@ universities = verified + [u for u in load("universities.json") if u["univ"] not
 
 # ---------- 학교 편성표 ----------
 # scripts/read_plans.py 가 교육청에 올라온 편성표에서 읽어 확인한 학기만 들어 있습니다. 앱에 없던 과목 이름은 extras에 둡니다.
-school_plans, extras, skipped = plans(SRC / "plans.csv", SRC / "plan_names.csv", SRC / "plan_notes.csv", SRC / "plan_said.csv", subjects)
+# 표기를 고친 과목(renamed.csv)은 새 표기를 지키고, 예전 이름으로 만든 공유 링크를 읽을 때도 씁니다.
+with open(SRC / "renamed.csv", encoding="utf-8", newline="") as f:
+    renamed = dict(list(csv.reader(f))[1:])
+school_plans, extras, skipped = plans(SRC / "plans.csv", SRC / "plan_gaps.csv", SRC / "plan_names.csv", SRC / "plan_notes.csv", SRC / "plan_said.csv", subjects, renamed.values())
 
 # 학기마다 그 과목을 여는 학교와 모두 듣게 하는 학교의 비율(%). 시간표가 없는 3학년 그룹을 만들 때 많이 여는 과목부터 보여 줍니다.
 # 학교마다 가장 새 입학 연도의 표를 하나만 셉니다. 부산은 열 수 있는 과목을 모두 적은 표라서 여는 비율을 셀 때는 뺍니다.
@@ -177,9 +180,6 @@ for i, s in enumerate(subjects):
     if often:
         s["often"] = often
 
-# 표기를 고친 과목. 예전 이름으로 만든 공유 링크를 읽을 때 씁니다
-with open(SRC / "renamed.csv", encoding="utf-8", newline="") as f:
-    renamed = dict(list(csv.reader(f))[1:])
 known = {s["name"] for s in subjects} | set(extras)
 assert all(new in known and old not in known for old, new in renamed.items()), [x for x in renamed.items() if x[1] not in known or x[0] in known]
 

@@ -437,12 +437,15 @@ export function groupName(model, rule, g) {
 }
 
 /** 교육청에 올라온 학교 편성표(assets/data/plans.json)를 선택 그룹으로 바꿉니다.
- *  swap: 반마다 학기가 바뀌는 두 과목, lack: 편성표에서 확인하지 못한 학기, note: 학교가 표 옆에 적은 고르는 조건 */
+ *  swap: 반마다 학기가 바뀌는 두 과목, note: 학교가 표 옆에 적은 고르는 조건, lack: 비워 둔 학기, why: 비워 둔 학기의 까닭,
+ *  drafts: 비워 둔 학기에 원본에 적힌 대로의 그룹(고르는 수를 모르면 null), care: 채웠지만 조심해서 볼 학기, whole: 그 해의 표를 통째로 쓰지 못한 까닭 */
 export function planRules(model, plan) {
   const name = (i) => model.all[i].name;
-  const rules = Object.fromEntries(Object.entries(plan.t).map(([t, [fixed, ...groups]]) =>
-    [t, { n: groups.map((g) => g[0]), set: Object.fromEntries([...fixed.map((i) => [name(i), "fix"]), ...groups.flatMap((g, k) => g.slice(1).map((i) => [name(i), k]))]) }]));
-  return { rules, file: plan.f, many: !!plan.many, note: plan.note || "", swap: (plan.swap || []).map((x) => x.map(name)), lack: TERMS.filter((t) => t[0] !== "1" && !rules[t]) };
+  const table = ([fixed, ...groups]) => ({ n: groups.map((g) => g[0] || null), set: Object.fromEntries([...fixed.map((i) => [name(i), "fix"]), ...groups.flatMap((g, k) => g.slice(1).map((i) => [name(i), k]))]) });
+  const each = (from, make) => Object.fromEntries(Object.entries(from).filter(([t]) => t).map(([t, x]) => [t, make(x)]).filter((x) => x[1]));
+  const rules = each(plan.t, table), gap = plan.x || {}, lack = TERMS.filter((t) => t[0] !== "1" && !rules[t]);
+  return { rules, file: plan.f, many: !!plan.many, note: plan.note || "", swap: (plan.swap || []).map((x) => x.map(name)), lack, care: plan.w || {},
+    whole: gap[""]?.[0] || "", why: each(gap, (x) => x[0]), drafts: each(gap, (x) => (x.length > 1 ? table(x.slice(1)) : null)) };
 }
 
 /** 두 학기 그룹이 같은지. 그룹 순서까지 같아야 같은 것으로 봅니다. */
@@ -465,7 +468,7 @@ export function planNow(model, years, rules, picked = "") {
   // 모르면 지금 그룹으로 구별되지 않는 해를 모두 적고, 해마다 다른 안내는 적지 않습니다
   const tied = all.filter((p) => p.same.join() === best.same.join() && p.left.length === best.left.length && p.known === best.known);
   const shared = (key, none) => (tied.every((p) => JSON.stringify(p[key]) === JSON.stringify(best[key])) ? best[key] : none);
-  return { ...best, note: shared("note", ""), swap: shared("swap", []), lack: shared("lack", []), years: tied.map((p) => p.year).sort() };
+  return { ...best, note: shared("note", ""), swap: shared("swap", []), lack: shared("lack", []), why: shared("why", {}), drafts: shared("drafts", {}), care: shared("care", {}), years: tied.map((p) => p.year).sort() };
 }
 
 /** 고른 입학 연도의 편성표로 그룹을 바꿉니다. 표에 없는 학기는 직접 만든 그룹을 남기고, 다른 해의 표에서 온 그룹은 지웁니다. */
@@ -777,7 +780,8 @@ const hash = (text) => {
   for (const c of text.normalize("NFC")) h = Math.imul(h ^ c.codePointAt(0), 0x01000193) >>> 0;
   return h.toString(36).padStart(7, "0");
 };
-export const subjectCode = (name) => hash(name).slice(-4);
+const CLASH = { "독일어 회화Ⅱ": "독일어 회화 Ⅱ" }; // 먼저 쓰던 과목과 부호가 겹치는 이름은 부호를 따로 만듭니다
+export const subjectCode = (name) => hash(CLASH[name] || name).slice(-4);
 const SHARE_TERM = { 1: "0", "2-1": "a", "2-2": "b", "1-1": "d", "1-2": "e", "3-1": "f", "3-2": "g" }; // c는 3학년이 한 칸이던 때의 링크
 
 /** 한 학기 그룹 ↔ "모두 듣는 과목-(고르는 수)(과목…)-…" */

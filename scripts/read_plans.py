@@ -682,14 +682,19 @@ def main(folder):
     # 그림으로 올라오거나 표가 끊긴 원본을 눈으로 보고 옮긴 학기와, 원본을 열어 확인한 까닭
     hand = defaultdict(dict)
     with open(ROOT / "data" / "plan_hand.csv", encoding="utf-8", newline="") as f:
-        for code, _, year, sem, fix, groups, credit, text, _ in list(csv.reader(f))[1:]:
-            hand[code, year][sem] = (fix, groups, credit, text)
+        for code, _, year, sem, fix, groups, credit, text, source, _ in list(csv.reader(f))[1:]:
+            hand[code, year][sem] = (fix, groups, credit, text, source)
     out, blank, many = [], [], set()
     for (code, year), found in sorted(tables.items()):  # 같은 입학 연도의 표가 여러 곳에 있으면 채울 수 있는 학기가 많은 것, 같으면 교육청에 낸 것
-        best = max(found, key=lambda x: x["rank"])
-        name, seen = best["school"][1], hand.get((code, year), {})
-        copied = [s for s, x in seen.items() if s and s not in best["good"] and not x[3]]
-        upper = best["rank"][0] + len(copied)
+        for x in found:  # 옮겨 적은 뒤 원본이 바뀌었으면 쓰지 않습니다. 직접 옮긴 학기는 프로그램이 읽은 것보다 먼저 씁니다
+            x["hand"] = {s: h for s, h in hand.get((code, year), {}).items() if h[4] == x["source"]}
+            for sem in x["hand"]:
+                x["good"].pop(sem, None)
+        filled = lambda x: len({s for s in [*x["good"], *(s for s, h in x["hand"].items() if not h[3])] if s[:1] in ("2", "3")})
+        best = max(found, key=lambda x: (filled(x), *x["rank"][1:]))
+        name, seen = best["school"][1], best["hand"]
+        copied = [s for s, x in seen.items() if s and not x[3]]
+        upper = filled(best)
         count[best["region"], year, upper] += 1
         if best["mixed"]:
             many.add(code)
@@ -698,15 +703,22 @@ def main(folder):
             for sem, (fix, groups, read, care) in best["good"].items():
                 out.append([best["region"], name, code, year, sem, *packed(fix, groups), f"{read[0]:g}" if read and read[0] == read[1] else "", best["source"], care])
         out += [[best["region"], name, code, year, sem, *seen[sem][:3], best["source"], ""] for sem in copied]
+        told = {s: (x[3], x[:2]) for s, x in seen.items() if x[3]}  # 원본을 열어 확인한 까닭
+        if copied or any(told):  # 표를 통째로 읽지 못했던 학교도 학기마다 까닭을 적습니다
+            rest = best["gaps"].pop("", (why("empty"), None))
+            for sem in SEMS[2:]:
+                if sem not in copied and sem not in best["good"]:
+                    best["gaps"].setdefault(sem, rest)
         if not upper and (len([s for s, g in best["gaps"].items() if s[:1] in ("2", "3") and g[0] == why("empty")]) == 4 or seen.get("", ("",) * 4)[3]):
             best["gaps"] = {"": (NO_TABLE["blank"], None)}
-        stray = [n for n in dict.fromkeys(LEFT.get(best["source"], [])) if len(n) < 25 and not re.match(r"[*※☞]|과목명", n)] if upper else []
+        placed = {plain(n) for s in copied for n in re.split(r"[|;:↔]", "|".join(seen[s][:2]))}
+        stray = [n for n in dict.fromkeys(LEFT.get(best["source"], [])) if len(n) < 25 and not re.match(r"[*※☞]|과목명", n) and plain(n) not in placed] if upper and len(copied) < 4 else []
         if stray:
             blank.append([best["region"], name, code, year, "+", f"「{those(stray, 6)}」{last(stray[-1], '은', '는')} 어느 학기의 어느 묶음인지 표에서 알 수 없어 넣지 못했어요.", "", "", best["source"]])
         for sem, (text, draft) in best["gaps"].items():
-            text = seen.get(sem, ("",) * 4)[3] or text
-            if sem[:1] != "1" and sem not in copied and not (sem == "" and len(copied) == 4):
-                blank.append([best["region"], name, code, year, sem, text, *(packed(*draft) if draft and any(n for n, _ in draft[1]) else ["", ""]), best["source"]])
+            text, mine = told.get(sem, (text, None))
+            if sem[:1] != "1" and sem not in copied:
+                blank.append([best["region"], name, code, year, sem, text, *(mine or (packed(*draft) if draft and any(n for n, _ in draft[1]) else ["", ""])), best["source"]])
     out = [[*r[:9], "예" if r[2] in many else "", r[9]] for r in out]
     out.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4]))
     with open(ROOT / "data" / "plans.csv", "w", encoding="utf-8-sig", newline="") as f:

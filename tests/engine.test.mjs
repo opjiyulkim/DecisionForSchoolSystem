@@ -126,6 +126,21 @@ test("과목 순서: 꼭 지켜야 하는 순서(위계)와 보통의 순서를 
   assert.ok(rate(["물리학", "역학과 에너지"]) > 0.96 && rate(["사회와 문화", "정치"]) < 0.75);
 });
 
+test("부산 학교에서만 확률과 통계를 먼저 배워야 실용 통계를 고른다", () => {
+  const [a, b] = ["확률과 통계", "실용 통계"], busan = offerOf("화명고"), other = offerOf("향남고");
+  assert.ok(busan.region.startsWith("부산") && !other.region.startsWith("부산"));
+  assert.deepEqual([m.needs(b, busan), m.needs(b, other), m.needs(b), m.before(b), m.office(a, b), m.office("대수", "미적분Ⅰ")], [[a], [], [], [a], "부산", ""]);
+  const line = (offer) => E.lineMap(m, "수학", offer, new Set([a, b])).edges.find((e) => e[0] === a && e[1] === b)[2];
+  assert.deepEqual([line(busan), line(other)], [true, false]);
+  // 앞 학기에 고를 수 있었는데 고르지 않았을 때: 부산은 막고 경고하고, 다른 지역은 보통의 순서라고만 알린다
+  const rules = { "2-1": { n: [], set: { 대수: "fix" } }, "2-2": { n: [], set: { 미적분Ⅰ: "fix" } }, "3-1": { n: [1], set: { [a]: 0, 기하: 0 } }, "3-2": { n: [1], set: { [b]: 0, "수학과제 탐구": 0 } } };
+  const plan = { ...empty(), "3-1": ["기하"], "3-2": [b] }, said = (offer) => E.warnings(m, plan, offer, rules).find((w) => w.name === b);
+  assert.deepEqual([E.barrier(m, busan, plan, rules, b, "3-2"), E.barrier(m, other, plan, rules, b, "3-2")], [a, ""]);
+  assert.deepEqual([said(busan).term, said(busan).brief, said(other).term], ["3-2", "「확률과 통계」를 먼저 배워야 하는데 고르지 않았어요.", undefined]);
+  assert.match(said(other).text, /전에 보통 「확률과 통계」를 먼저 배워요/);
+  assert.equal(E.barrier(m, busan, { ...plan, "3-1": [a] }, rules, b, "3-2"), "");
+});
+
 test("노선도 자리가 겹치지 않는다", () => {
   const offer = offerOf("화명고");
   for (const g of E.GROUPS) {
@@ -787,6 +802,13 @@ test("표기를 고친 과목은 예전 이름으로 만든 링크에서도 찾�
   assert.ok(old.length > 10 && old.every(([a, b]) => !m.byName.has(a) && m.byName.has(b) && m.codes.get(E.subjectCode(a)) === b));
   const [a, b] = old[0], code = offerOf("화명고").code, text = E.encodeState({ school: code, targets: [], plan: { ...empty(), "3-1": [b] } });
   assert.deepEqual(E.decodeState(text.replace(encodeURIComponent(b).replaceAll("%20", "+"), encodeURIComponent(a).replaceAll("%20", "+")), m).plan["3-1"], [b]);
+  // 과목 이름을 그대로 적던 옛 주소의 그룹(g, r)과 꺼 둔 학기(h), 예전 이름으로 만든 공유 링크도 같다
+  const was = "기후변화와 환경 생태", now = "기후변화와 환경생태", group = `1|0${encodeURIComponent(was)}|0${encodeURIComponent("융합과학 탐구")}`;
+  assert.equal(ref.renamed[was], now);
+  for (const k of ["g3-1", "r3-1", "g3"]) assert.deepEqual(E.decodeState(`s=${code}&${k}=${group}`, m).rules["3-1"].set, { [now]: 0, "융합과학 탐구": 0 }, k);
+  assert.deepEqual(E.decodeState(`s=${code}&h2-1=${group}`, m).parked["2-1"].rule.set, { [now]: 0, "융합과학 탐구": 0 });
+  const shared = E.decodeShare(m, E.encodeShare(code, { "3-1": { n: [1], set: { [was]: 0, "융합과학 탐구": 0 } } }));
+  assert.deepEqual([shared.rules["3-1"].set[now], shared.lost], [0, undefined]);
 });
 
 test("올해 1학년의 모든 반이 배우는 과목은 2·3학년에 다시 추천하지 않는다", () => {

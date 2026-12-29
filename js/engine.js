@@ -12,11 +12,12 @@ export const GROUPS = ["국어", "수학", "영어", "사회", "과학", "기술
 //   위계가 1이면 앞 과목을 배워야 뒤 과목을 들을 수 있는 순서입니다. 실선으로 긋고, 건너뛰면 경고합니다. 전북특별자치도교육청 「2022 개정 교육과정 고등학교 과목 선택 안내서」의
 //   "과목 위계" 칸에 앞 과목이 적힌 것입니다("이수 후 선택 가능" 또는 "권장". 전문 수학과 이산 수학은 부산광역시교육청의 "선이수 필수 과목"). 전국 편제표에서도 뒤 과목을 여는 학교의 91~100%가 앞 과목을 먼저 엽니다.
 //   위계가 없으면 학교들이 보통 먼저 여는 순서일 뿐입니다. 점선으로 긋고, 앞 과목 없이 골라도 됩니다. 사회는 안내서에 선택 과목끼리의 위계가 없고, 거꾸로 여는 학교도 6~25% 있습니다.
+//   셋째 값이 지역 이름이면 그 지역 교육청만 위계로 정한 순서입니다. 그 지역 학교에서만 실선으로 긋고 경고합니다. 확률과 통계 → 실용 통계는 부산이 "선이수 필수 과목"으로 적고, 전북 안내서는 공통수학만 배우면 고를 수 있다고 적습니다.
 const EDGES = [
   ["공통국어", "문학", 1], ["공통국어", "독서와 작문", 1], ["공통국어", "화법과 언어", 1],
   ["문학", "문학과 영상"], ["화법과 언어", "직무 의사소통"],
   ["공통수학", "대수", 1], ["공통수학", "확률과 통계", 1], ["공통수학", "기하", 1],
-  ["대수", "미적분Ⅰ"], ["미적분Ⅰ", "미적분Ⅱ", 1], ["대수", "경제 수학"], ["대수", "인공지능 수학"], ["확률과 통계", "실용 통계"],
+  ["대수", "미적분Ⅰ"], ["미적분Ⅰ", "미적분Ⅱ", 1], ["대수", "경제 수학"], ["대수", "인공지능 수학"], ["확률과 통계", "실용 통계", "부산"],
   ["공통영어", "영어Ⅰ", 1], ["영어Ⅰ", "영어Ⅱ", 1], ["영어Ⅰ", "영어 독해와 작문"], ["영어Ⅱ", "심화 영어"], ["영어 독해와 작문", "심화 영어 독해와 작문"],
   ["통합사회", "사회와 문화", 1], ["통합사회", "현대사회와 윤리", 1], ["통합사회", "세계시민과 지리", 1], ["한국사", "세계사", 1],
   ["사회와 문화", "정치"], ["사회와 문화", "법과 사회"], ["사회와 문화", "경제"], ["정치", "국제 관계의 이해"],
@@ -32,6 +33,7 @@ const EDGES = [
   ["물리학", "물리학 실험", 1], ["화학", "화학 실험", 1], ["생명과학", "생명과학 실험", 1], ["지구과학", "지구과학 실험", 1],
   ["정보", "정보과학", 1],
 ];
+const binds = (must, offer) => must === 1 || (!!must && !!offer?.region?.startsWith(must)); // 그 학교에서 꼭 지켜야 하는 순서인지
 export const COMMON = ["공통국어", "공통수학", "공통영어", "통합사회", "한국사", "통합과학"];
 // 점선이라도 앞 과목부터 듣는 편이 좋은 교과. 추천하고 담을 때는 앞 과목을 함께 끌어옵니다
 const STRICT = new Set(["수학", "과학", "제2외국어/한문"]);
@@ -68,8 +70,9 @@ export function createModel(ref, schoolData) {
   for (const [a, b, must] of edges) {
     put(before, b, a);
     put(after, a, b);
-    if (must) put(needs, b, a);
+    if (must) put(needs, b, [a, must]);
   }
+  const need = (n, offer) => (needs.get(n) || []).filter(([, must]) => binds(must, offer)).map(([a]) => a);
   return {
     ref, all, byName, edges,
     schools: schoolData.schools, year: schoolData.year,
@@ -77,8 +80,9 @@ export function createModel(ref, schoolData) {
     codes: new Map([...Object.entries(ref.renamed || {}).map(([old, name]) => [subjectCode(old), name]), ...[...all].reverse().map((s) => [subjectCode(s.name), s.name])]), // 부호가 겹치면 안내서에 있는 과목이 먼저, 예전 이름은 맨 나중
     before: (n) => before.get(n) || [], // 먼저 배우는 과목
     after: (n) => after.get(n) || [], // 이어서 배우는 과목
-    needs: (n) => needs.get(n) || [], // 그 가운데 꼭 먼저 배워야 하는 과목 (위계)
-    ahead: (n) => (STRICT.has(byName.get(n)?.group) ? before : needs).get(n) || [], // 추천하고 담을 때 지킬 앞 과목
+    needs: need, // 그 가운데 꼭 먼저 배워야 하는 과목 (위계). 교육청이 따로 정한 것은 그 지역 학교(offer)일 때만
+    ahead: (n) => (STRICT.has(byName.get(n)?.group) ? before.get(n) || [] : need(n)), // 추천하고 담을 때 지킬 앞 과목
+    office: (a, b) => edges.find((e) => e[0] === a && e[1] === b && typeof e[2] === "string")?.[2] || "", // 이 순서를 위계로 정한 교육청
     keys: schoolData.schools.map((s) => [norm(s[0]), norm(s[0] + s[1]), ...nicknames(s[0]).map(norm)]), // 정식 이름, 지역을 붙인 이름, 줄인 이름들
   };
 }
@@ -271,7 +275,7 @@ export function takenBefore(plan, rules, t, offer) {
  *  앞 과목이 든 그룹에 자리가 남았으면 아직 고를 수 있고, 앞 과목을 여는지 모르면 1학년에 배웠을 수도 있어서 막지 않습니다. */
 export function barrier(model, offer, plan, rules, name, t, trail = []) {
   const taken = takenBefore(plan, rules, t, offer), number = (x, n) => typeof groupOf(rules?.[x], n) === "number";
-  return model.needs(name).find((p) => {
+  return model.needs(name, offer).find((p) => {
     if (!model.byName.has(p) || trail.includes(p) || taken.has(p) || groupOf(rules?.[t], p) !== null || alreadyTaken(model, offer, rules, p)) return false; // 같은 학기에 듣는 것은 막지 않습니다
     const seen = TERMS.filter((x) => order[x] < order[t] && (rules?.[x] ? number(x, p) : offer.terms(p).includes(x)));
     const room = (x) => { if (!rules?.[x]) return true; const [used, max] = usage(plan, rules, x)[groupOf(rules[x], p)]; return used < max; };
@@ -658,7 +662,7 @@ export function warnings(model, plan, offer, rules = {}, past = {}) {
   for (const t of TERMS) for (const n of mine[t] || []) {
     // 위계가 있고 앞 학기에 고를 수 있던 앞 과목일 때만 고른 자리에 바로 띄웁니다(term, brief). 학교가 같은 학기에 열거나 열지 않아서 생긴 것과 점선 순서는 아래 목록에만 적습니다.
     // unsure: 앞 과목을 여는 학기에 그룹을 아직 넣지 않아서, 고르지 않은 것인지 알 수 없음
-    const must = (p) => model.needs(n).includes(p), first = (p) => (must(p) ? "먼저 배워야 하는" : "보통 먼저 배우는");
+    const must = (p) => model.needs(n, offer).includes(p), first = (p) => (must(p) ? "먼저 배워야 하는" : "보통 먼저 배우는");
     const inline = (p, text) => {
       const seen = !must(p) ? [] : TERMS.filter((x) => order[x] < order[t] && (rules?.[x] ? typeof groupOf(rules[x], p) === "number" : offer.terms(p).includes(x)));
       return seen.length ? { term: t, brief: text, unsure: !seen.some((x) => rules?.[x]) } : {};
@@ -695,7 +699,7 @@ export function orderRate(model, plans, a, b) {
   return out;
 }
 
-/** 노선도: 교과 하나를 단계별 열로 배치합니다. edges의 셋째 값이 1이면 꼭 지켜야 하는 순서, late: 여러 과목을 배운 뒤에 듣는 고급 과목 */
+/** 노선도: 교과 하나를 단계별 열로 배치합니다. edges의 셋째 값이 참이면 이 학교(offer.region)에서 꼭 지켜야 하는 순서, late: 여러 과목을 배운 뒤에 듣는 고급 과목 */
 export function lineMap(model, group, offer, highlight) {
   const lang = group === "제2외국어/한문";
   const nodes = new Map();
@@ -727,7 +731,7 @@ export function lineMap(model, group, offer, highlight) {
   for (const [n] of nodes) if (!use.some((e) => e[1] === n)) walk(n);
   const alone = model.ref.subjects.filter((s) => s.group === group && s.type !== "공통" && !nodes.has(s.name) && (offer.has(s.name) || highlight.has(s.name)));
   const loose = alone.filter((s) => !s.adv).map((s) => s.name), late = alone.filter((s) => s.adv).map((s) => s.name);
-  return { nodes: [...nodes].map(([name, col]) => ({ name, col, row: rows.get(name) })), edges: use, rows: row, cols: cols.length, loose, late };
+  return { nodes: [...nodes].map(([name, col]) => ({ name, col, row: rows.get(name) })), edges: use.map(([a, b, must]) => [a, b, binds(must, offer)]), rows: row, cols: cols.length, loose, late };
 }
 
 // ---------- 챗봇에게 물어볼 글 ----------
@@ -836,13 +840,14 @@ export function decodeState(str, model) {
   const move = [..."pgrhqb"].filter((k) => p.has(k + "3") && !p.has(`${k}3-1`)), third = move.some((k) => "pgr".includes(k)); // 새 항목이 함께 있으면 새 항목을 씁니다
   for (const k of move) p.set(`${k}3-1`, p.get(k + "3"));
   if (p.has("o")) p.set("o", p.get("o").split("|").map((t) => (t === "3" ? "3-1|3-2" : t)).join("|"));
-  const list = (k) => (p.get(k) || "").split("|").filter(Boolean), names = (k) => list(k).map((n) => model?.ref.renamed?.[n] || n).filter((n) => !model || model.byName.has(n));
+  const today = (n) => model?.ref.renamed?.[n] || n; // 표기를 고친 과목은 지금 이름으로 읽습니다
+  const list = (k) => (p.get(k) || "").split("|").filter(Boolean), names = (k) => list(k).map(today).filter((n) => !model || model.byName.has(n));
   const readRule = (text) => {
     const [n, ...set] = (text ?? "").split("|");
     const num = (n || "").split(",").map(Number);
     const fixedOnly = n === "" && set.length > 0;
     if (!fixedOnly && (!n || num.length > MAX_GROUPS || num.some((x) => !Number.isInteger(x) || x < 0 || x > 12))) return null;
-    return { n: fixedOnly ? [] : num, set: Object.fromEntries(set.filter((x) => x[0] === "f" || (!fixedOnly && +x[0] < num.length)).map((x) => [x.slice(1), x[0] === "f" ? "fix" : +x[0]])) };
+    return { n: fixedOnly ? [] : num, set: Object.fromEntries(set.filter((x) => x[0] === "f" || (!fixedOnly && +x[0] < num.length)).map((x) => [today(x.slice(1)), x[0] === "f" ? "fix" : +x[0]])) };
   };
   const rules = {}, parked = {}, lost = [], broken = [];
   // 지금 자료에 없는 과목이나 수가 맞지 않는 그룹이 화면에 들어가지 않게 거릅니다. 꺼 둔 학기에 치워 둔 것도 같습니다

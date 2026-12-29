@@ -514,7 +514,7 @@ function mapSvg(tab, offer, mine, hl, m = E.lineMap(model, tab, offer, hl), W = 
   const dots = m.nodes.map((n) => {
     const common = E.COMMON.includes(n.name), on = offer.has(n.name) || common, my = mine.has(n.name), later = on && !common && offer.later?.(n.name);
     const state = common ? "1학년 공통" : my ? "내 계획에 담김" : later ? "3학년 그룹에 있음" : on ? "2학년 개설" : "2학년 미개설";
-    const tail = my ? " ✓" : "", need = model.needs(n.name), usual = model.before(n.name).filter((x) => !need.includes(x));
+    const tail = my ? " ✓" : "", need = model.needs(n.name, offer), usual = model.before(n.name).filter((x) => !need.includes(x));
     const way = [need.length && `먼저 배워야 하는 과목: ${need.join(", ")}`, usual.length && `보통 먼저 배우는 과목: ${usual.join(", ")}`].filter(Boolean).map((x) => `, ${x}`).join("");
     return `<g class="stn${on || my ? "" : " off"}" ${common ? "" : `tabindex="0" role="button" data-info="${esc(n.name)}"`} aria-label="${esc(`${n.name}, ${state}${way}`)}"><circle cx="${px(n.col)}" cy="${py(n.row)}" r="9" stroke-width="4" style="stroke:${my ? "var(--ink)" : on ? c : "#a9ada6"};fill:${my ? "var(--ink)" : on && !later ? c : "#fff"}"/><text x="${px(n.col) - 9}" y="${py(n.row) - 16}">${esc(n.name)}${tail}</text></g>`;
   });
@@ -527,7 +527,7 @@ function mapSection(recs) {
   const groups = E.GROUPS.filter((g) => !["교양", "체육", "예술", E.OTHER].includes(g));
   if (!tab) tab = ["수학", "과학", "사회", "국어"].map((g) => [g, recs.filter((r) => r.subject.group === g).reduce((a, r) => a + r.score, 0)]).sort((a, b) => b[1] - a[1])[0][0];
   // 시간표에 없어도 선택 그룹에 넣은 과목은 노선에 잇습니다. later: 3학년에만 있는 과목
-  const open = { has: (n) => offer.has(n) || grouped(n), later: (n) => !offer.has(n) && !E.TERMS.some((t) => t[0] !== "3" && E.groupOf(st.rules[t], n) !== null) };
+  const open = { region: offer.region, has: (n) => offer.has(n) || grouped(n), later: (n) => !offer.has(n) && !E.TERMS.some((t) => t[0] !== "3" && E.groupOf(st.rules[t], n) !== null) };
   const m = E.lineMap(model, tab, open, hl), mine = E.planned(E.withFixed(st.plan, st.rules, offer));
   const c = color(tab), hard = (list) => list.some(([a, b, must]) => must && !E.COMMON.includes(a) && model.byName.get(b)?.group === tab);
   const free = m.edges.length && !hard(m.edges) && !hard(model.edges.filter((e) => !model.byName.get(e[1])?.adv)); // 국어와 사회처럼 선택 과목끼리는 위계가 없는 교과
@@ -559,15 +559,16 @@ function info(name) {
   const who = [seen.length && `전국 2학년 시간표에서 ${seen.reduce((a, [, n]) => a + n, 0)}곳: ${seen.map(([type, n]) => `${type} ${n}`).join(", ")}`,
     plan.n && `편제표가 있는 학교 ${plan.of.toLocaleString()}곳 중 ${plan.n}곳 (${plan.grades.map((y) => `${y}학년`).join("·")})`].filter(Boolean);
   // 앞뒤 과목. 꼭 지켜야 하는 순서와 보통의 순서를 나누고, 전국 편제표에서 실제로 먼저 여는 비율을 함께 적습니다
-  const need = model.needs(name), usual = model.before(name).filter((n) => !need.includes(n)), next = model.after(name).filter((n) => model.needs(n).includes(name)), free = model.after(name).filter((n) => !next.includes(n));
+  const need = model.needs(name, offer), usual = model.before(name).filter((n) => !need.includes(n)), next = model.after(name).filter((n) => model.needs(n, offer).includes(name)), free = model.after(name).filter((n) => !next.includes(n));
   const rate = (p) => { const { n, first } = E.orderRate(model, plans, p, name); return n < 30 ? "" : `전국 편제표에서 이 과목을 여는 학교의 ${Math.round((100 * first) / n)}%가 먼저 열어요.`; };
+  const office = model.office(need[0] || usual[0], name), join = (...x) => x.filter(Boolean).join(" "); // office: 이 순서를 위계로 정한 교육청이 한 곳뿐일 때
   const rows = [
     ["구분", s.extra ? "선택 과목 안내서에 없는 과목" : `${s.group} · ${typeTag(s)}`],
     ["우리 학교", here.join("<br>") || nowhere],
     (s.extra || s.adv) && ["여는 학교", who.map(esc).join("<br>") || "전국 2학년 시간표와 학교 편제표에서 찾지 못했어요."],
     !s.extra && ["성적", s.adv ? "고급 과목이라 학교에 확인해 주세요" : s.group === "교양" ? "이수 여부만 적어요 (석차등급 없음)" : noRank ? "성취도로 평가해요 (석차등급 없음)" : "성취도와 석차등급(5등급)을 함께 적어요"],
-    need.length && ["먼저", `${link(need)}<small>${need.some((n) => E.COMMON.includes(n)) ? "1학년 공통 과목이에요." : `먼저 배워야 하는 과목이에요. ${rate(need[0])}`}</small>`],
-    usual.length && ["먼저", `${link(usual)}<small>보통 먼저 배우지만, 배우지 않아도 고를 수 있어요. ${rate(usual[0])}</small>`],
+    need.length && ["먼저", `${link(need)}<small>${need.some((n) => E.COMMON.includes(n)) ? "1학년 공통 과목이에요." : join("먼저 배워야 하는 과목이에요.", office && `${office}교육청이 선이수 필수 과목으로 정했어요.`, rate(need[0]))}</small>`],
+    usual.length && ["먼저", `${link(usual)}<small>${join("보통 먼저 배우지만, 배우지 않아도 고를 수 있어요.", rate(usual[0]), office && `${office}교육청은 먼저 배워야 하는 과목으로 정했으니, 우리 학교는 어떤지 확인해 보세요.`)}</small>`],
     next.length && ["다음", `${link(next)}<small>이 과목을 배워야 들을 수 있어요.</small>`],
     free.length && ["이어서", `${link(free)}<small>보통 이어서 배우지만, 먼저 골라도 돼요.</small>`],
     why && ["추천 이유", why.map(esc).join("<br>")],

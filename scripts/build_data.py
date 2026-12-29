@@ -17,8 +17,10 @@ key = lambda s: unicodedata.normalize("NFKC", re.sub(r"\s", "", s)).upper()
 # 과목 소개: 서울특별시교육청교육연구정보원 「과목선택길라잡이 선택과목 안내」 (공공데이터포털 15175622, 이용허락범위 제한 없음).
 # 글은 그대로 쓰고 겹친 띄어쓰기만 정리합니다. 제2외국어는 여덟 언어가 같은 소개를 씁니다.
 with (SRC / "subject_guide.csv").open(encoding="utf-8-sig", newline="") as f:
-    about = {key(r["과목"]): " ".join(r["내용"].split()) for r in csv.DictReader(f)}
+    rows = list(csv.DictReader(f))
+about, spelled = {key(r["과목"]): " ".join(r["내용"].split()) for r in rows}, {key(r["과목"]): r["과목"].strip() for r in rows}
 subjects = [dict(s, about=about[key(s["name"])]) for s in load("subjects.json") if "제2외국어" not in s["name"]]
+assert not (odd := [s["name"] for s in subjects if s["name"] != spelled[key(s["name"])]]), f"안내서와 표기가 다른 과목: {odd}"  # 고치면 renamed.csv에 예전 이름을 적습니다
 for lang, area in [("독일어", "독일어권"), ("프랑스어", "프랑스어권"), ("스페인어", "스페인어권"), ("중국어", "중국"),
                    ("일본어", "일본"), ("러시아어", "러시아"), ("아랍어", "아랍"), ("베트남어", "베트남")]:
     for name, typ, page, guide in [(lang, "일반", "138~139", "제2외국어"), (f"{lang} 회화", "진로", "140~141", "제2외국어 회화"),

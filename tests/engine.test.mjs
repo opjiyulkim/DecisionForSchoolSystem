@@ -704,6 +704,17 @@ test("편제표가 있는 학교는 모두 원본으로 가는 길이 있다", (
   for (const [code, years] of Object.entries(plans)) for (const p of Object.values(years)) if (!/^[0-9a-f]{8}-/.test(p.f)) assert.ok(at.some((x) => school.get(code)[1].startsWith(x)), school.get(code)[0]);
 });
 
+test("다른 과의 표를 쓰지 않고, 올해 시간표와 정말 다른 편제표만 알린다", () => {
+  const at = (q, year) => E.planRules(m, plans[offerOf(q).code][year]), far = /절반 넘게 달라요/;
+  // 청평고: 학교알리미 문서에는 전기·전자과와 건축 디자인과 표도 있다
+  assert.ok("대수" in at("청평고", "2026").rules["2-1"].set && !Object.keys(at("청평고", "2026").rules["3-1"].set).some((n) => /내선 공사|전자 회로/.test(n)));
+  // 충북고: 원본의 "역학과 에너지*"처럼 표시가 붙은 이름 때문에 다르다고 하지 않는다. 검단고 2학년 2학기는 정말 다르다
+  assert.ok(!far.test(Object.values(at("충북고", "2026").care).join()) && far.test(at("검단고", "2026").care["2-2"]));
+  // 서야고: 2026년 입학생부터 모두 IB 과정 / 분당중앙고: 2027년에 과학고로 바뀐다
+  assert.match(at("서야고", "2026").care[""], /^IB\(국제 바칼로레아\) 과정 편성표/); assert.match(at("분당중앙고", "2027").care["2-1"], /과학고.*로 바뀌는/);
+  const count = Object.values(plans).flatMap((y) => Object.values(y)).filter((p) => Object.values(p.w || {}).some((x) => far.test(x))).length; assert.ok(count > 5 && count < 30, String(count));
+});
+
 test("한 학기에 묶음이 아홉 개이거나 한 과목이 두 묶음에 적힌 편제표도 담는다", () => {
   const at = (q, year) => E.planRules(m, plans[offerOf(q).code][year]);
   const nine = at("용인한국외국어대학교부설고", "2026"); assert.deepEqual(nine.lack, []); assert.deepEqual(nine.rules["3-1"].n, Array(9).fill(1)); assert.match(E.groupName(m, nine.rules["3-1"], 8), /^I그룹/);

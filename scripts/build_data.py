@@ -4,7 +4,8 @@ import csv, hashlib, json, re, unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from plan_names import plans
+from plan_names import key, plans
+from plan_why import IB, IB_NEW, OTHER
 from univ_requirements import areas, related, requirements
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -164,6 +165,25 @@ universities = verified + [u for u in load("universities.json") if u["univ"] not
 with open(SRC / "renamed.csv", encoding="utf-8", newline="") as f:
     renamed = dict(list(csv.reader(f))[1:])
 school_plans, extras, skipped = plans(SRC / "plans.csv", SRC / "plan_gaps.csv", SRC / "plan_names.csv", SRC / "plan_notes.csv", SRC / "plan_said.csv", subjects, renamed.values())
+
+# 편제표의 2학년 과목이 같은 학기의 나이스 시간표와 절반도 겹치지 않으면 알려 줍니다. 열 수 있는 과목을 모두 적은 표도 있어 거꾸로도 봅니다
+name_of = [s["name"] for s in subjects] + extras
+taught = {s[3]: [({key(name_of[i]) for i in s[4 + k]}, {key(x) for x in s[6 + k]}) for k in (0, 1)] for s in schools}  # 학기마다 (안내서 과목, 그 밖의 이름)
+share = lambda a, b: len(a & b) / len(a)
+for code, years in school_plans.items():
+    for p in years.values():
+        care, new = p.get("w", {}), False
+        for t, (seen, others) in zip(("2-1", "2-2"), taught[code]):
+            mine = {key(name_of[i]) for g in p["t"].get(t, []) for i in (g if g is p["t"][t][0] else g[1:])}
+            if len(mine) > 4 and len(seen) > 7 and share(mine, seen | others) < 0.5 and share(seen, mine) < 0.5 and "올해 2학년" not in care.get(t, ""):
+                care[t], new = " ".join(x for x in (care.get(t), OTHER) if x), True
+        if any(name_of[i].startswith("IB 지식이론") for t, x in p["t"].items() if t[0] != "1" for i in x[0]):
+            care = {t: x.replace(OTHER, "").strip() for t, x in care.items()}
+            care[""] = " ".join(x for x in (care.get(""), IB_NEW if new else IB) if x)
+        if any(care.values()):
+            p["w"] = {t: x for t, x in care.items() if x}
+        else:
+            p.pop("w", None)
 
 # 학기마다 그 과목을 여는 학교와 모두 듣게 하는 학교의 비율(%). 시간표가 없는 3학년 그룹을 만들 때 많이 여는 과목부터 보여 줍니다.
 # 학교마다 가장 새 입학 연도의 표를 하나만 셉니다. 부산은 열 수 있는 과목을 모두 적은 표라서 여는 비율을 셀 때는 뺍니다.

@@ -38,10 +38,11 @@ def every(items, level=""):
     return out
 
 
-def field(name, level="", n=0):
-    """과목이 아니라 교과나 영역으로만 권장한 경우. n이 있으면 과목 수까지 정한 것입니다."""
+def field(name, level="", n=0, types=()):
+    """과목이 아니라 교과나 영역으로만 권장한 경우. n이 있으면 과목 수까지 정한 것이고, types가 있으면 그 유형의 과목만 셉니다."""
     if name in GROUPS:
-        return dict(label=f"{name} 교과" + (f" {n}과목 이상" if n else ""), group=name, min=n or 1, fixed=bool(n), level=level)
+        what = "·".join(types) + " 선택" if types else "교과"
+        return dict(label=f"{name} {what}" + (f" {n}과목 이상" if n else ""), group=name, min=n or 1, fixed=bool(n), level=level, **(dict(types=list(types)) if types else {}))
     if name in AREAS:
         return dict(label=f"{name} 영역", area=name, min=1, fixed=False, level=level)
     if name in MATH_AREA:
@@ -83,7 +84,7 @@ def requirements(r):
             out += every(gen) + [pick(count(r"과학 (?:일반·진로 선택 (?:중 )?)?(\d)과목"), GENERAL + CAREER)]
         else:
             out += every(gen + car)
-        return out + ([field(x, n=3) for x in etc] if set(etc) <= GROUPS else every(etc))
+        return out + ([field(x, n=3, types=("일반", "진로")) for x in etc] if set(etc) <= GROUPS else every(etc))  # 융합 선택은 세지 않습니다
     if u == "건국대":
         return every(math) + ([field("과학")] if gen == ["과학 교과"] else every(gen)) + [field(x) for x in etc]
     if u == "동국대":

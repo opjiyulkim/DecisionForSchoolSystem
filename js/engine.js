@@ -233,7 +233,7 @@ export function requirementsOf(model, target) {
   if (target.reqs) {
     return target.reqs.map((r) => ({
       label: r.label, min: r.min, must: r.must || [], fixed: r.fixed ?? true, level: r.level || "",
-      items: r.group ? inGroup(model, r.group) : r.area ? AREA[r.area] : r.lang ? languages(model, r.lang) : r.items,
+      items: r.group ? inGroup(model, r.group, r.types && ((s) => r.types.includes(s.type))) : r.area ? AREA[r.area] : r.lang ? languages(model, r.lang) : r.items,
     }));
   }
   const out = [];

@@ -143,6 +143,12 @@ units.sort(key=lambda u: u["name"])
 # 검증본(univ_2028.csv)에 있는 대학은 그 자료를 쓰고, 나머지는 안내서 부록(universities.json)을 씁니다.
 departments = load("departments.json")
 names = [d["name"] for d in departments]
+UNIV_NOTE = {
+    "경희대": "핵심과목은 중요하게, 권장과목은 종합적으로 고려해 긍정 평가해요. 정시 수능·학생부형에는 수학·과학 이수 가점이 있어요.",
+    "KAIST": "일반·고른기회·반도체시스템인재전형의 학업역량 면접은 공통수학1·2, 대수, 미적분Ⅰ·Ⅱ, 확률과 통계, 기하, 그리고 물리·화학·생명과학 중 고른 한 분야(진로 선택과 고급 과목 포함)에서 나와요.",
+    "KENTECH": "정시의 공학역량정성평가에서 교과 이수 현황을 함께 봐요.",
+    "한국외대": "학생부교과(학교장추천전형)의 교과종합평가에서 교과 이수 현황을 함께 봐요.",
+}
 verified = []
 with open(SRC / "univ_2028.csv", encoding="utf-8-sig", newline="") as f:
     for r in csv.DictReader(f):
@@ -151,10 +157,10 @@ with open(SRC / "univ_2028.csv", encoding="utf-8-sig", newline="") as f:
         u = dict(univ=r["대학"], major=r["모집단위"], depts=related(r["모집단위"], names), areas=areas(r["모집단위"]), reqs=requirements(r), source=r["근거 자료"])
         if r["확인 상태"] != "공식 원문 확인":
             u["recheck"] = True
-        if r["확인 상태"] == "권장과목표 미확인":
+        if r["확인 상태"] == "시행계획에 권장과목 없음":
             u["unknown"] = True
-        if r["대학"] == "경희대" and u["reqs"]:
-            u["note"] = "핵심과목은 중요하게, 권장과목은 종합적으로 고려해 긍정 평가해요. 정시 수능·학생부형에는 수학·과학 이수 가점이 있어요."
+        if r["대학"] in UNIV_NOTE and (u["reqs"] or "unknown" in u):
+            u["note"] = UNIV_NOTE[r["대학"]]
         verified.append(u)
 for u in units:
     u["depts"], u["areas"] = related(u["name"], names), areas(u["name"])

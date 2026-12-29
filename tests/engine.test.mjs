@@ -188,6 +188,7 @@ test("'이 중 몇 과목' 조건을 전부로 보지 않는다", () => {
   assert.deepEqual(state("부산대:기계공학부", ["기하", "물리학", "화학"]), [true, false]);
   assert.deepEqual(state("서울시립대:화학공학과", ["미적분Ⅱ", "물리학", "화학", "역학과 에너지", "물질과 에너지"]), [true, true, true]);
   assert.deepEqual(state("서울시립대:국제관계학과", ["경제", "정치", "세계사", "영어Ⅰ"]), [true, false]);
+  assert.deepEqual(state("서울시립대:국제관계학과", ["경제", "정치", "여행지리", "영어Ⅰ", "영어Ⅱ", "미디어 영어"]), [false, false]); // 원문은 일반·진로 선택 중 3과목이라 융합 선택은 세지 않는다
   assert.deepEqual(state("고려대:물리학과", ["미적분Ⅱ", "역학과 에너지", "전자기와 양자"]), [true, true]);
   assert.deepEqual(state("중앙대:생명과학과", ["미적분Ⅱ", "생명과학", "화학", "생물의 유전", "세포와 물질대사"]), [true, true, true]);
 });
@@ -197,7 +198,8 @@ test("권장과목이 없는 곳과 자료를 확인하지 못한 곳을 구분�
     assert.deepEqual(target(id).reqs, [], id);
     assert.ok(!target(id).unknown, id);
   }
-  assert.ok(target("KAIST:전체 모집단위").unknown);
+  assert.ok(target("KAIST:전체 모집단위").unknown && /미적분Ⅰ·Ⅱ/.test(target("KAIST:전체 모집단위").note));
+  for (const t of T.filter((x) => ["서울시립대", "고려대"].includes(x.univ))) assert.ok(!t.recheck && !t.unknown && /안내|권장이수과목/.test(t.source), t.id); // 대학 원문과 모집단위마다 대조한 곳
 });
 
 test("대학·모집단위가 겹치지 않고, 조건이 있어야 할 곳이 비어 있지 않다", () => {

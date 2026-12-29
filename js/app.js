@@ -495,7 +495,7 @@ function compare() {
     const foot = t.kind !== "univ" ? "" : t.source
       ? `<p>${t.note ? `${esc(t.note)} ` : ""}${t.recheck && !t.unknown ? "입학처의 최신 안내를 다시 확인하세요. " : ""}근거: ${esc(t.source)}</p>`
       : `<p>${t.star ? "이 대학은 일반 선택을 먼저 듣고 진로·적성에 맞춰 이수하도록 권장해요. " : ""}안내서의 요약표라서 "이 중 몇 과목" 같은 조건은 빠져 있을 수 있어요. 입학처에서 확인하세요. 선택 과목 안내서 ${esc(t.page)}쪽</p>`;
-    const none = t.unknown ? "공식 권장과목표를 확인하지 못했어요. 권장과목이 없다는 뜻은 아니니 입학처에서 확인하세요." : "따로 정한 권장과목이 없어요. 진로와 적성에 맞게 고르면 돼요.";
+    const none = t.unknown ? "2028학년도 입학전형 시행계획에 권장과목이 적혀 있지 않아요. 대학이 따로 안내할 수도 있으니 입학처에서 확인하세요." : "따로 정한 권장과목이 없어요. 진로와 적성에 맞게 고르면 돼요.";
     return `<article class="target"><h3>${esc(t.name)}</h3>${rows.length ? `<ul class="req">${list}</ul>` : `<p>${none}</p>`}${foot}</article>`;
   }).join("");
   return `<section id="sec-univ"><div class="sec-head"><div><h2>대학 권장과목과 견주기</h2><p>2028학년도 기준이에요. 권장과목은 지원 자격이 아니고, 들었다고 합격이 보장되지도 않아요.</p></div></div><div class="targets">${cards}</div></section>`;

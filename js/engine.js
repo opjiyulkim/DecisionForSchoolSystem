@@ -31,7 +31,7 @@ const EDGES = [
 export const COMMON = ["공통국어", "공통수학", "공통영어", "통합사회", "한국사", "통합과학"];
 // 앞 단계를 건너뛰면 실제로 따라가기 어려운 교과. 추천할 때 앞 과목을 함께 끌어옵니다.
 const STRICT = new Set(["수학", "과학", "제2외국어/한문"]);
-// 그 가운데 앞 과목 없이 여는 학교도 있어 막지는 않는 과목. 학교 편제표에서 나머지는 95% 넘게(고급 미적분은 91%) 앞 과목을 먼저 엽니다. 열 수 있는 과목을 모두 적는 부산은 빼고 셉니다
+// 그 가운데 앞 과목 없이 여는 학교도 있어 막지는 않는 과목. 학교 편제표에서 나머지는 90% 넘게(미적분Ⅰ 93%, 고급 미적분 91%) 앞 과목을 먼저 엽니다. 열 수 있는 과목을 모두 적는 부산은 빼고 셉니다
 const LOOSE = new Set(["경제 수학", "인공지능 수학", "실용 통계", "한문 고전 읽기"]);
 
 export const SCIENCE_CAREER = ["역학과 에너지", "전자기와 양자", "물질과 에너지", "화학 반응의 세계", "세포와 물질대사", "생물의 유전", "지구시스템과학", "행성우주과학"];
@@ -254,7 +254,7 @@ export const termsOf = (offer, rules, name) =>
   TERMS.filter((t) => (rules?.[t] ? groupOf(rules[t], name) !== null : offer.open(name).includes(t)));
 
 /** 그 과목을 여는 다른 학기. 2학년 시간표와 선택 그룹을 함께 봅니다. 같은 과목을 두 학기에 여는 학교는 드뭅니다
- *  (네 학기가 다 있는 편제표에서 2학년 과목을 3학년에 또 여는 비율 1.5%, 3학년 1학기 과목을 2학기에 또 여는 비율 14%. 부산은 빼고 셈) */
+ *  (네 학기가 다 있는 편제표에서 2학년 과목을 3학년에 또 여는 비율 2.2%, 3학년 1학기 과목을 2학기에 또 여는 비율 18%. 부산은 빼고 셈) */
 export const elsewhere = (offer, rules, name, t) =>
   TERMS.filter((x) => x !== t && (groupOf(rules?.[x], name) !== null || offer.terms(name).includes(x)));
 
@@ -422,7 +422,7 @@ const placeOf = (plan, name) => TERMS.find((t) => (plan[t] || []).includes(name)
 // ---------- 학교의 선택 그룹 ----------
 // rules = { "2-1": { n: [2, 3], set: { 과목: 그룹 번호 | "fix"(모두 듣는 과목) } } }
 // 나이스 시간표에는 "몇 과목을 고르는지"가 없어서 학생이 넣습니다. 넣지 않은 학기는 어림하지 않고 비워 둡니다.
-export const MAX_GROUPS = 8;
+export const LETTERS = "ABCDEFGHIJ", MAX_GROUPS = LETTERS.length; // 학교 편제표 가운데 한 학기에 9묶음인 곳이 있습니다. scripts/plan_names.py와 같게
 export const groupOf = (rule, name) => rule?.set[name] ?? null; // null: 어느 그룹에도 넣지 않은 과목
 export const fixedIn = (rules, t) => Object.entries(rules?.[t]?.set || {}).filter((e) => e[1] === "fix").map((e) => e[0]);
 /** 1학년에 이미 배웠다고 표시한 과목. rules["1"]에 "모두 듣는 과목"처럼 저장합니다.
@@ -433,7 +433,7 @@ export const members = (rule, g) => Object.keys(rule.set).filter((n) => rule.set
 /** "A그룹(수학)"처럼, 한 교과로만 된 그룹에는 교과 이름을 붙입니다. */
 export function groupName(model, rule, g) {
   const kinds = new Set(members(rule, g).map((n) => model.byName.get(n)?.group));
-  return `${"ABCDEFGH"[g]}그룹${kinds.size === 1 ? `(${[...kinds][0]})` : ""}`;
+  return `${LETTERS[g]}그룹${kinds.size === 1 ? `(${[...kinds][0]})` : ""}`;
 }
 
 /** 교육청에 올라온 학교 편성표(assets/data/plans.json)를 선택 그룹으로 바꿉니다.

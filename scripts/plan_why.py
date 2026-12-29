@@ -53,7 +53,13 @@ def moved(kind, names):
     """두 곳에 적힌 과목을 한 곳에만 넣었다는 말"""
     who = those(names)
     who = f"「{who}」{last(who, '은', '는')}"
-    return f"{who} 모두 듣는 과목인데 고르는 묶음에도 적혀 있어서, 묶음에서는 뺐어요." if kind == "fix" else f"{who} 두 묶음에 모두 적혀 있어요. 여기서는 앞 묶음에만 넣었으니, 다른 묶음에서 고르려면 옮겨 주세요."
+    return f"{who} 모두 듣는 과목인데 고르는 묶음에도 적혀 있어서, 묶음에서는 뺐어요." if kind == "fix" else f"{who} 두 묶음에 모두 적혀 있어요. 여기서는 {'뒤' if kind == 'back' else '앞'} 묶음에만 넣었으니, 다른 묶음에서 고르려면 옮겨 주세요."
+
+
+def joined(one, two):
+    """과목이 거의 같은 두 묶음을 합쳐 넣었다는 말"""
+    who, n = those(max(one[1], two[1], key=len)), one[0] + two[0]
+    return f"원본에는 「{who}」{last(who, '이', '가')} 두 묶음(택{one[0]}, 택{two[0]})으로 나뉘어 있어요. 어떻게 나누어 골라도 결과가 같아서 한 묶음(택{n})으로 넣었어요."
 
 
 def wrong_sum(fix, groups, read, told=None):

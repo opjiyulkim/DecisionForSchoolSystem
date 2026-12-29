@@ -696,6 +696,25 @@ test("비워 둔 학기에는 원본을 보고 확인한 까닭이 있고, 표�
   assert.ok(!rules["3-2"] && now.why["3-2"] === low.why["3-2"] && now.drafts["3-2"]);
 });
 
+test("편제표가 있는 학교는 모두 원본으로 가는 길이 있다", () => {
+  const AREAS = ["서울특별시", "부산광역시", "대구광역시", "인천광역시", "대전광역시", "울산광역시", "세종특별자치시", "경기도", "강원특별자치도", "충청북도", "충청남도", "전북특별자치도", "전남광주통합특별시", "경상북도", "경상남도", "제주특별자치도"];
+  assert.deepEqual(m.schools.filter((s) => !AREAS.includes(s[1].split(" ")[0])).map((s) => s[0]), []); // "충북 음성군"처럼 줄여 적은 소재지가 없다
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8"), at = [...app.matchAll(/\{ at: "([^"]+)"/g)].map((x) => x[1]), school = new Map(m.schools.map((s) => [s[3], s]));
+  assert.ok(at.length >= 9);
+  for (const [code, years] of Object.entries(plans)) for (const p of Object.values(years)) if (!/^[0-9a-f]{8}-/.test(p.f)) assert.ok(at.some((x) => school.get(code)[1].startsWith(x)), school.get(code)[0]);
+});
+
+test("한 학기에 묶음이 아홉 개이거나 한 과목이 두 묶음에 적힌 편제표도 담는다", () => {
+  const at = (q, year) => E.planRules(m, plans[offerOf(q).code][year]);
+  const nine = at("용인한국외국어대학교부설고", "2026"); assert.deepEqual(nine.lack, []); assert.deepEqual(nine.rules["3-1"].n, Array(9).fill(1)); assert.match(E.groupName(m, nine.rules["3-1"], 8), /^I그룹/);
+  // 인천남고: 여섯 과목 택1과, 그 여섯에 보건을 더한 일곱 과목 택1 → 어떻게 골라도 일곱 과목 택2와 같다
+  const same = at("인천남고", "2026"); assert.deepEqual([same.rules["3-2"].n, E.members(same.rules["3-2"], 0).length], [[2, 3], 7]); assert.match(same.care["3-2"], /두 묶음\(택1, 택1\).*한 묶음\(택2\)/);
+  // 무안고: 큰 묶음(택6)에도 들어 있는 두 과목이 작은 묶음(택1)의 전부라, 작은 묶음에 남기고 알려 준다
+  const twice = at("무안고", "2026"); assert.deepEqual([twice.rules["3-2"].n, E.members(twice.rules["3-2"], 1).sort()], [[6, 1], ["미술 감상과 비평", "음악 감상과 비평"]]); assert.match(twice.care["3-2"], /뒤 묶음에만/);
+  // 처인고: 똑같은 줄이 두 번 적혀 있어 한 번만 센다 / 고림고: 지정 과목과 고르는 과목이 똑같이 적혀 있어 비워 둔다
+  assert.deepEqual(at("처인고", "2026").rules["2-1"].n, [1, 1, 3]); assert.match(at("고림고", "2027").why["3-2"], /똑같은 4과목/);
+});
+
 test("서울·대구·광주·부산·경남 편제표를 원본과 같은 그룹으로 읽는다", () => {
   const at = (q, year) => E.planRules(m, plans[offerOf(q).code][year]), sizes = (r) => (r?.n || []).map((n, g) => `${E.members(r, g).length}중${n}`).sort(), all = (p) => Object.values(p.rules).flatMap((r) => Object.keys(r.set));
   // 신림고 원본(PDF): 2학년 1학기 15(택5), 3학년 1학기 18(택6)이 두 쪽에 걸쳐 있음. 공유캠퍼스에서 듣는 미래 사회학 등은 뺀다

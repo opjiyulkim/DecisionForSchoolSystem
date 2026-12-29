@@ -4,8 +4,9 @@
 앱에 없는 과목(학교가 만든 과목 등)은 버리지 않고 "그 밖의 과목"으로 남깁니다."""
 import csv, re, unicodedata
 from collections import Counter, defaultdict
+from itertools import combinations
 
-from plan_why import moved, why
+from plan_why import joined, moved, why
 
 DOTS = r"[\s·・ㆍᆞ‧∙•․･⋅˙ž.,'’`\"“”]"
 # 이름 앞뒤에 붙은 묶음 이름과 설명: "과학-진로] 전자기와 양자", "고시외_과학 교양", "가) 도시의 미래 탐구", "프로그래밍(전문)", "관광 중국어 (택5)"
@@ -102,7 +103,21 @@ class Names:
         return list(dict.fromkeys(out))
 
 
-MAX_GROUPS = 8  # 앱에서 한 학기에 만들 수 있는 그룹 수 (js/engine.js 와 같게)
+def join(picks):
+    """한 묶음의 과목이 모두 다른 묶음에도 있고, 따로 고르나 한꺼번에 고르나 결과가 같으면 합칩니다.
+    예: 여섯 과목 택1과 그 여섯에 한 과목을 더한 일곱 과목 택1은 일곱 과목 택2와 같습니다"""
+    told = []
+    for one, two in combinations(picks[:], 2):
+        small, large = sorted((one, two), key=lambda p: len(p[1]))
+        a, b = set(small[1]), set(large[1])
+        if a <= b and len(b - a) <= large[0] and small[0] + large[0] < len(b) and one in picks and two in picks:
+            picks[picks.index(one)] = (small[0] + large[0], large[1])
+            picks.remove(two)
+            told.append(joined(one, two))
+    return told
+
+
+MAX_GROUPS = 10  # 앱에서 한 학기에 만들 수 있는 그룹 수 (js/engine.js 와 같게)
 
 
 def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
@@ -176,10 +191,19 @@ def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
                     continue
                 short = next((p for p in picks if p[0] > len(p[1])), None)
                 # 앱에서는 한 학기에 한 과목을 한 묶음에만 둡니다. 두 묶음에 적힌 과목은 앞의 묶음에만 넣고 알려 줍니다
-                seen, again, both, lack = set(fix), [], [], False
-                for many_, group in picks:
+                together = join(picks)
+                seen, again, both, back, lack = set(fix), [], [], [], False
+                for at_, (many_, group) in enumerate(picks):
                     again += [x for x in group if x in fix and x not in again]
-                    both += [x for x in group if x in seen and x not in fix and x not in both]
+                    twice = [x for x in group if x in seen and x not in fix]
+                    front = [g for n, g in picks[:at_] if set(g) & set(twice)]
+                    if twice and len(set(group) - seen) <= many_ and all(len(set(g) - set(twice)) > n for n, g in picks[:at_] if g in front):  # 앞 묶음에 두면 이 묶음에 고를 것이 남지 않을 때
+                        for g in front:
+                            g[:] = [x for x in g if x not in twice]
+                        seen -= set(twice)
+                        back += twice
+                    else:
+                        both += [x for x in twice if x not in both]
                     was = len(group)
                     group[:] = [x for x in group if x not in seen]
                     lack = lack or len(group) < was and len(group) <= many_  # 빼고 나면 고를 것이 남지 않는 묶음
@@ -190,7 +214,7 @@ def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
                     counts["원본의 문제" if table[sem][3] else "앱에 그대로 담을 수 없음"] += 1
                 elif not bad:
                     terms[sem] = [fix, *([n, *g] for n, g in picks)]
-                    said_too = [table[sem][2], again and moved("fix", again), both and moved("group", both)]
+                    said_too = [table[sem][2], *together, again and moved("fix", again), both and moved("group", both), back and moved("back", back)]
                     if grade != "1" and any(said_too):
                         care[sem] = " ".join(x for x in said_too if x)
         extra = dict(**({"x": gap} if gap else {}), **({"w": care} if care else {}))

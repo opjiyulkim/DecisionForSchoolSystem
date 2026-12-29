@@ -102,6 +102,7 @@ for office, name, code, _, kind, found, addr, s1, s2 in rows:
         sems.append(sorted(ids))
         etc.append(others[:20])
     if any(sems) or any(etc):
+        addr = " ".join([office.split("교육청")[0], *addr.split()[1:]])  # 소재지를 "충북 음성군", "강원도 춘천시"처럼 줄이거나 옛 이름으로 적은 학교가 있습니다
         schools.append([name, addr, kind, code, sems[0], sems[1], etc[0], etc[1], *([first_year[code]] if first_year.get(code) else [])])
 schools.sort(key=lambda s: (s[0], s[1]))
 

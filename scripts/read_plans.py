@@ -19,7 +19,7 @@ from plan_doc import doc_terms, items_of, plain as short, plans_of
 from plan_grid import grid_terms, read_grid
 from plan_said import conditions, lexicon, unwrap
 from plan_web import busan_terms, read_busan
-from plan_why import OTHER, last, odd_sum, those, why, wrong_sum
+from plan_why import OTHER, both, last, odd_sum, those, why, wrong_sum
 
 ROOT = Path(__file__).resolve().parent.parent
 SEMS = ["1-1", "1-2", "2-1", "2-2", "3-1", "3-2"]
@@ -48,14 +48,14 @@ def kept(folder, area, read, pool, chunk=4):
 listed = lambda folder, area: json.loads((folder / f"{area}-list.json").read_text(encoding="utf-8")) if (folder / f"{area}-list.json").exists() else []
 
 
-def term(fix, groups, bad=None, told=None):
-    """한 학기. fix: [(과목, 학점)], groups: [(고르는 수, [(과목, 학점)])] (모르면 0), bad: 까닭 (종류, 과목, 자세한 것), told: 학교가 적은 학점 합계"""
+def term(fix, groups, bad=None, told=None, care=""):
+    """한 학기. fix: [(과목, 학점)], groups: [(고르는 수, [(과목, 학점)])] (모르면 0), bad: 까닭 (종류, 과목, 자세한 것), told: 학교가 적은 학점 합계, care: 채우되 함께 알려 줄 말"""
     if any(n and not names for n, names in groups):
         bad = bad or ("bare", [n for n, _ in fix], next(n for n, names in groups if not names))
     for n, names in groups:
         if n > len(names):
             bad = bad or ("over", [x for x, _ in names], n)
-    return dict(fix=fix, groups=[(n if n <= len(names) else 0, names) for n, names in groups if names], bad=bad, told=told)
+    return dict(fix=fix, groups=[(n if n <= len(names) else 0, names) for n, names in groups if names], bad=bad, told=told, care=care)
 
 
 # ---------- 경기: PDF 표의 선 자리를 보고 칸을 나눕니다 ----------
@@ -205,13 +205,13 @@ EXTRA_CELL = re.compile(r"공동\s*교육과정|추가\s*이수|소인수")  # �
 
 
 def groups_of(cells):
-    """선택 과목 칸들 → [(고르는 수, [(이름, 학점)])], 까닭. 고르는 수를 알 수 없는 묶음은 0으로 두고, 첫 까닭을 plan_why.why 에 넘길 모양으로 돌려줍니다"""
+    """선택 과목 칸들 → [(고르는 수, [(이름, 학점)])], 까닭, 함께 알려 줄 말. 고르는 수를 알 수 없는 묶음은 0으로 두고, 첫 까닭을 plan_why.why 에 넘길 모양으로 돌려줍니다"""
     cells = [[squash(a), squash(b)] for a, b in cells if re.search(r"[가-힣]{2}|택\s*\d", f"{a} {b}") and not EXTRA_CELL.search(f"{a} {b}")]
-    out, bad, i = [], None, 0
+    out, bad, i, faults, ranged = [], None, 0, 0, []
 
     def unclear(kind, names, detail=""):
-        nonlocal bad
-        bad = bad or (kind, [n for n, _ in names], detail)
+        nonlocal bad, faults
+        bad, faults = bad or (kind, [n for n, _ in names], detail), faults + 1
         out.append((0, names))
 
     while i < len(cells):
@@ -226,6 +226,7 @@ def groups_of(cells):
         if RANGE.search(text) or RANGE.search(take):  # "택 3~4"
             said = take if RANGE.search(take) else re.search(r"택[\s\d(（~∼～,또는-]+", text)[0]
             unclear("many", split_names(re.sub(r"[(（]?\s*택[\s\d(（~∼～,또는-]+[)）]?", " ", text), True), said.strip(" (（"))
+            ranged.append((len(out) - 1, *map(int, re.findall(r"\d+", said)[:2])))
             continue
         inline = [m for m in re.finditer(r"[(（]?\s*택\s*[(（]?\s*(\d+)\s*[)）]*", text)]
         if len(inline) > 1:  # "가/나(4)(택1) 다/라(3)(택1)"
@@ -260,7 +261,16 @@ def groups_of(cells):
             out.append((takes[0], names))
         elif not all(re.match(r"[◯○]", n) for n, _ in names):  # "◯소드론콘텐츠 제작": 소인수 강좌
             unclear("none", names)
-    return out, bad
+    # "택3~4"와 "택0~1"처럼 짝을 이룬 두 묶음은 합해서 고르는 수가 하나로 정해지므로 한 묶음으로 넣고, 나누는 방법을 알려 줍니다
+    if len(ranged) == faults == 2 and ranged[0][1] + ranged[1][2] == ranged[0][2] + ranged[1][1]:
+        (a, low, high, *_), (b, less, more, *_) = ranged
+        one, two = out[a][1], out[b][1]
+        unit = {c for _, c in one + two if c}
+        if len(unit) == 1 and not {plain(n) for n, _ in one} & {plain(n) for n, _ in two}:
+            out[a] = (low + more, [(n, *unit) for n, _ in one + two])
+            del out[b]
+            return out, None, both([n for n, _ in one], (low, high), [n for n, _ in two], (less, more))
+    return out, bad, ""
 
 
 def tidy_rows(rows):
@@ -299,7 +309,8 @@ def gyeonggi(folder, pool):
             continue
         found, terms = cells[f["id"]], {}
         for sem, fix, picks in tidy_rows(found["rows"]):
-            terms[sem] = term(split_names(fix), *groups_of(picks))
+            groups, bad, care = groups_of(picks)
+            terms[sem] = term(split_names(fix), groups, bad, care=care)
         yield "경기도", f["name"], f["year"], f["id"], terms, found["mixed"], found["year"] in ("", f["year"]), None
 
 
@@ -341,12 +352,15 @@ def jeonbuk(folder, pool):
                 if group == "지정":
                     fix.append((name, c))
                 else:
-                    picks[group].append((name, c, number(n)))
+                    picks[group].append((name, c, n))
             groups = []
             for list_ in picks.values():
-                many = sorted({int(n) for *_, n in list_})
+                many = sorted({int(number(n)) for *_, n in list_})
                 names = [(a, b) for a, b, _ in list_]
-                if len(many) > 1 or not many[0]:
+                range_ = next((n for *_, n in list_ if re.fullmatch(r"\d+\s*[~∼～-]\s*\d+", n)), None)
+                if range_:
+                    bad = bad or ("many", [n for n, _ in names], f"택{range_}")
+                elif len(many) > 1 or not many[0]:
                     bad = bad or ("mixed" if len(many) > 1 else "none", [n for n, _ in names], ", ".join(f"택{n}" for n in many))
                 groups.append((many[0] if len(many) == 1 else 0, names))
             terms[sem] = term(fix, groups, bad)
@@ -632,7 +646,7 @@ def judge(terms, same, year2):
         if not t or not t["fix"] and not t["groups"]:
             gaps[sem] = (why("empty"), None)
             continue
-        draft, care = (t["fix"], t["groups"]), []
+        draft, care = (t["fix"], t["groups"]), [t["care"]] if t.get("care") else []
         if t["bad"]:
             gaps[sem] = (why(*t["bad"]), draft)
         elif same is not None and sem not in same:

@@ -10,7 +10,7 @@ last = lambda s, a, b: a if (ord(re.sub(r"[^가-힣]", "", s)[-1:] or "가") - 0
 
 def those(names, most=3):
     """"물리학, 화학, 생명과학 등 8과목"."""
-    names = list(dict.fromkeys(re.sub(r"\s+", " ", n).strip() for n in names))
+    names = list(dict.fromkeys(re.sub(r"\s+", " ", re.sub(r"[*★☆■]+", "", n)).strip() for n in names))
     return ", ".join(names[:most]) + (f" 등 {len(names)}과목" if len(names) > most else "")
 
 
@@ -28,7 +28,8 @@ def shape(fix, groups):
 
 def why(kind, names=(), detail=""):
     """비워 둔 까닭 한 문장"""
-    who, detail = those(names), str(detail)
+    who, detail = those(names), re.sub(r"\s*~\s*", "~", str(detail)).replace("선택 군", "선택군")
+    head, _, kinds = detail.partition("|")
     return {
         "empty": "표에 이 학기 과목이 적혀 있지 않아요.",
         "bare": f"이 학기 칸에 「{who}」{last(who, '과', '와')} 「택{detail}」만 적혀 있어요. 표가 잘못 만들어진 것 같아요.",
@@ -39,7 +40,8 @@ def why(kind, names=(), detail=""):
         "credit": f"「{who}」 묶음에 적힌 {detail}이 과목마다의 학점과 맞지 않아요.",
         "only": f"「{who}」 묶음에 {detail}학점이라고만 적혀 있고, 몇 과목을 고르는지는 없어요.",
         "clash": f"「{who}」에 적힌 고르는 수(택{detail})와 학기별 학점이 서로 맞지 않아요.",
-        "split": "「{}」을 학점이 다른 과목({})에서 몇 개씩 고르는지 표에 적혀 있지 않아요.".format(*detail.split("|") if "|" in detail else (detail, "")),
+        "split": f"「{head[:-4]}」의 학점 합계는 0학점이라고 적혀 있는데, 표에는 학점이 적힌 과목({kinds})이 있어서 서로 맞지 않아요." if head.endswith(" 0학점")
+        else f"「{head}」을 학점이 다른 과목({kinds})에서 몇 개씩 고르는지 표에 적혀 있지 않아요.",
         "text": f"「{who}」의 학점 칸에 적힌 「{detail}」의 뜻을 알 수 없어요.",
         "cross": f"반마다 학기를 바꿔 듣는 「{who}」의 짝을 표에서 찾지 못했어요.",
         "twice": f"「{who}」{last(who, '이', '가')} 두 묶음에 함께 들어 있어서, 어느 묶음에서 고르는지 직접 정해야 해요.",
@@ -65,6 +67,11 @@ def wrong_sum(fix, groups, read, told=None):
     if read[1] < 29:
         return f"표에 적힌 대로 더하면 {line}뿐이에요. 한 학기는 보통 29학점이라, 고르는 수가 적게 적혔거나 빠진 묶음이 있는 것 같아요."
     return f"표에 적힌 대로 더하면 {line}이에요. 한 학기는 보통 29학점이라, 고르는 수가 많게 적혔거나 같은 묶음이 두 번 적힌 것 같아요."
+
+
+def both(one, some, two, rest):
+    """범위로 적힌 두 묶음을 합해 한 묶음으로 넣었다는 말. some, rest: 각 묶음에서 고르는 (최소, 최대)"""
+    return f"원본에는 이 묶음이 둘로 나뉘어 있어요. 「{those(one)}」에서 {some[0]}~{some[1]}과목, 「{those(two)}」에서 {rest[0]}~{rest[1]}과목을 골라 모두 {some[0] + rest[1]}과목이 되게 해 주세요."
 
 
 def odd_sum(read, year3=None):

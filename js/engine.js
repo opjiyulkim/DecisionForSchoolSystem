@@ -780,7 +780,7 @@ const hash = (text) => {
   for (const c of text.normalize("NFC")) h = Math.imul(h ^ c.codePointAt(0), 0x01000193) >>> 0;
   return h.toString(36).padStart(7, "0");
 };
-const CLASH = { "독일어 회화Ⅱ": "독일어 회화 Ⅱ" }; // 먼저 쓰던 과목과 부호가 겹치는 이름은 부호를 따로 만듭니다
+const CLASH = { "독일어 회화Ⅱ": "독일어 회화 Ⅱ", "심리학": "심리학 (예전)" }; // 먼저 쓰던 과목과 부호가 겹치는 이름은 부호를 따로 만듭니다
 export const subjectCode = (name) => hash(CLASH[name] || name).slice(-4);
 const SHARE_TERM = { 1: "0", "2-1": "a", "2-2": "b", "1-1": "d", "1-2": "e", "3-1": "f", "3-2": "g" }; // c는 3학년이 한 칸이던 때의 링크
 

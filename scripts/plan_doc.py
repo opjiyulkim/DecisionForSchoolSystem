@@ -4,9 +4,10 @@
 한 문서에 학년마다 표가 따로 있어, 표 앞의 제목에서 입학 연도를 읽습니다. 표는 과목이 한 줄씩 있거나 한 칸에 여럿 적혀 있고,
 학기 칸이 합쳐진 줄들이 한 선택 그룹입니다. "택 N"은 학기 칸이나 옆의 선택·비고 칸에 있습니다.
 읽은 학점이 학교가 적은 학기별 합계와 같은 학기만 믿습니다."""
-import re, struct, unicodedata, zipfile, zlib
+import re, struct, tempfile, unicodedata, zipfile, zlib
 import xml.etree.ElementTree as ET
 from collections import Counter
+from pathlib import Path
 
 SEMS = ["1-1", "1-2", "2-1", "2-2", "3-1", "3-2"]
 plain = lambda s: re.sub(r"(?<=[^\dA-Z])([1-3])$", lambda m: "I" * int(m[1]), unicodedata.normalize("NFKC", re.sub(r"[\s·・ㆍᆞ‧∙•․･⋅˙.,'’`\"“”*★☆◆●※]", "", s)).upper())
@@ -142,12 +143,12 @@ def pdf(path, known):
     names, out = [k for k in known if len(k) >= 3], []
     with pdfplumber.open(path) as book:
         for n, page in enumerate(book.pages):
-            text = plain(said[n] if said and n < len(said) else page.extract_text() or "")
+            text = plain(said[n] if said and n < len(said) and said[n].strip() else page.extract_text() or "")
             if sum(k in text for k in names) < 8:
                 continue
-            words, low = [dict(w, text=w["text"].replace("\0", " ")) for w in page.extract_words(x_tolerance=1.5, y_tolerance=2)], 0
             flat, tall = thin(page)  # 점선까지 찾은 선
             tall = whole(tall)
+            words, low = [dict(w, text=w["text"].replace("\0", " ")) for word in page.extract_words(x_tolerance=1.5, y_tolerance=2, return_chars=True) for w in apart(word, tall)], 0
             for side in (1, 2):  # 쪽이 바뀌는 자리에는 윗선이나 아랫선이 없는 표가 많습니다. 세로선 여럿이 함께 시작하고 끝나는 높이에 선을 넣습니다
                 spots = {}
                 for line in (l for l in tall if l[2] - l[1] > 20):
@@ -182,6 +183,21 @@ def pdf(path, known):
                     cells.append([r, c, max(near(ys, y1) - r, 1), max(near(xs, x1) - c, 1), "\n".join(" ".join(l) for _, l in sorted(rows.items())), round((x1 - x0) * 100), False, False, ""])
                 out.append(("표", dict(rows=len(ys) - 1, cells=cells, left=[round((x - xs[0]) * 100) for x in xs], page=n)))
     return out
+
+
+MARK = re.compile(r"[\d.()\[\]<>택학기년점교차↔~-]{2,}")
+
+
+def apart(word, tall):
+    """좁은 칸이 나란해서 "1학기2학기1학기"처럼 붙어 버린 말을 세로선에서 나눕니다. 칸을 조금 넘친 과목 이름은 그대로 둡니다"""
+    chars = word.pop("chars")
+    cuts = sorted(x for x, a, b in tall if word["x0"] + 1 < x < word["x1"] - 1 and a - 1 <= (word["top"] + word["bottom"]) / 2 <= b + 1) if MARK.fullmatch(word["text"]) else []
+    parts = {}
+    for c in chars:
+        parts.setdefault(sum(x < (c["x0"] + c["x1"]) / 2 for x in cuts), []).append(c)
+    if len(parts) < 2:
+        return [word]
+    return [dict(word, text="".join(c["text"] for c in cs), x0=cs[0]["x0"], x1=cs[-1]["x1"]) for _, cs in sorted(parts.items())]
 
 
 def whole(parts):
@@ -296,7 +312,7 @@ def pieces(text, known):
     if plain(whole) in known or not re.search(r"[,，、/;▪\n]", text.strip()) and not split(plain(whole), known):
         return [whole]
     out = []
-    for part in re.split(r"[,，、;▪](?![^()]*\))|/(?!\s*(?:도덕|역사)|[^\[\]]*\])", text):
+    for part in re.split(r"[,，、;▪](?![^()]*\))|/(?!\s*(?:도덕|역사(?!로))|[^\[\]]*\])", text):
         flat = re.sub(r"\s*\n\s*", " ", part).strip()
         lines = [x.strip() for x in part.split("\n") if x.strip()]
         if not flat:
@@ -440,7 +456,8 @@ def year_of(text):
     """표에 가까운 글부터 입학 연도를 찾습니다. 올해 1·2·3학년을 함께 적은 표면 "전", 찾지 못하면 빈 글"""
     text = "\n".join(line for line in text.split("\n") if not re.match(r"\s*[※☞*＊]", line) or re.search(r"20\d\d\s*학년도", line))  # 표의 기호를 풀이한 줄은 제목이 아닙니다
     last = text[-40:]
-    return next((y for y in ([year_in(last)] if re.search(r"20\d\d", last) else []) + [year_in(text[-n:]) for n in (90, 250, 600)] if y is not None), "")
+    near = next((y for y in ([year_in(last)] if re.search(r"20\d\d", last) else []) + [year_in(text[-n:]) for n in (90, 250, 600)] if y is not None), "")
+    return near or year_in(text.strip().split("\n")[-1]) or ""  # 여러 학년이 함께 나오면 표 바로 앞줄만 봅니다
 
 
 def year_in(text):
@@ -451,7 +468,7 @@ def year_in(text):
         end, year = max(found)
         pair = re.search(r"(20\d\d)\s*(?:학년도?|년도?)?\s*[,·․‧ㆍ∙~∼및\s]+\s*" + year + r"[^\d]{0,8}$", text[:end])  # "2026·2025학년도 입학생"
         return max(year, pair[1]) if pair and abs(int(pair[1]) - int(year)) <= 1 else year
-    if re.search(r"전\s*학년|전교생|전체\s*학년|[3삼]\s*개\s*학년|1\s*(?:학년)?\s*[,·․‧ㆍ∙~∼-]\s*(?:2\s*(?:학년)?\s*[,·․‧ㆍ∙]\s*)?3\s*학년", text[-120:]):
+    if re.search(r"전\s*학년|전교생|학년도\s*재학생|전체\s*학년|[3삼]\s*개\s*학년|1\s*(?:학년)?\s*[,·․‧ㆍ∙~∼-]\s*(?:2\s*(?:학년)?\s*[,·․‧ㆍ∙]\s*)?3\s*학년", text[-120:]):
         return "전"
     grades = {m[1] for m in re.finditer(r"([123])\s*학년(?!\s*[12]\s*학기|도)", text)}
     grades |= {"1"} if re.search(r"1\s*[,·․‧ㆍ∙~]\s*2\s*학년", text) else set()
@@ -466,7 +483,17 @@ def items_of(path, known):
     head = path.open("rb").read(4)
     if head[:2] == b"PK":
         with zipfile.ZipFile(path) as z:
-            return xlsx(path) if "xl/workbook.xml" in z.namelist() else hwpx(path)
+            inside = z.namelist()
+            packed = [n for n in inside if re.search(r"\.(pdf|hwpx?|xlsx)$", n, re.I)] if not any("section0" in n for n in inside) else []
+            if packed:  # 문서를 압축해서 올린 학교
+                out = []
+                with tempfile.TemporaryDirectory() as folder:
+                    for i, name in enumerate(packed):
+                        file = Path(folder) / f"{i}{Path(name).suffix.lower()}"
+                        file.write_bytes(z.read(name))
+                        out += items_of(file, known)
+                return out
+            return xlsx(path) if "xl/workbook.xml" in inside else hwpx(path)
     return hwp5(path) if head == b"\xd0\xcf\x11\xe0" else pdf(path, known) if head == b"%PDF" else []
 
 

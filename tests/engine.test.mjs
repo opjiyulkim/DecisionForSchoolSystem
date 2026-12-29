@@ -676,13 +676,17 @@ test("비워 둔 학기에는 원본을 보고 확인한 까닭이 있고, 표�
   // 배곧고 원본(PDF): 스포츠 문화(1), 택4 21과목(3학점), 택1(2), 택1(2) → 17학점. 고르는 수가 적게 적혔다
   const low = at("배곧고", "2026"); assert.deepEqual(low.lack, ["3-2"]); assert.ok(low.why["3-2"].startsWith(`${sum} 지정 1 + 택4(12) + 택1(2) + 택1(2) = 17학점뿐`)); assert.deepEqual(low.drafts["3-2"].n, [4, 1, 1]);
   // 태전고: 세 과목 가운데 "택4". 그 묶음의 수만 비워 둔다
-  const over = at("태전고", "2026"); assert.match(over.why["3-2"], /3과목뿐인데 택4라고/); assert.deepEqual(over.drafts["3-2"].n, [null, 3, 1, 1, 1]); assert.ok(E.checkRule(over.drafts["3-2"])[0] && !E.checkRule(over.drafts["3-2"])[1]);
+  const over = at("태전고", "2027"); assert.match(over.why["3-2"], /3과목뿐인데 택4라고/); assert.deepEqual(over.drafts["3-2"].n, [null, 3, 1, 1, 1]); assert.ok(E.checkRule(over.drafts["3-2"])[0] && !E.checkRule(over.drafts["3-2"])[1]);
   // 상일고: "일본어 회화, 중국어 회화"에 고르는 수가 없다 / 소사고: "택 2~3"
   assert.match(at("상일고", "2026").why["2-2"], /「일본어 회화, 중국어 회화」에서 몇 과목을/); assert.match(at("소사고", "2026").why["3-2"], /「택 2~3」처럼 하나로/);
   // 가온고: 26학점씩이라 3년 합계가 174학점에 못 미친다. 적힌 대로 채우고 알려 준다
   const care = at("가온고", "2026"); assert.ok(!care.lack.length && /170학점이라.*174학점보다 4학점 모자라요/.test(care.care["3-1"]));
-  // 구미고: 학교알리미 문서에 표가 글자로 없다 / 포천일고: 원본에 QR 코드만 있다
-  assert.ok(at("구미고", "2026").whole.includes("글자로 찾지 못했어요") && at("포천일고", "2027").whole.includes("QR 코드"));
+  // 서석고: 학교알리미 문서에 규정만 있다 / 포천일고: 원본에 QR 코드만 있다 / 제주고: 학과마다 표가 달라 한 표로 넣지 않는다
+  assert.ok(at("서석고", "2026").whole.includes("편제표가 들어 있지 않아요") && at("포천일고", "2027").whole.includes("QR 코드") && /학과\(.*\)마다 편제표가 따로/.test(at("제주고", "2026").whole));
+  // 함덕고: 음악과와 일반과 표가 따로 있으면 일반과 표를 쓴다
+  assert.ok(!Object.keys(at("함덕고", "2026").rules["2-1"].set).some((n) => /전공 실기/.test(n)));
+  // 마포고: 3학점과 4학점 과목이 섞인 묶음은 학점 범위를 함께 알려 준다
+  assert.match(at("마포고", "2026").care["2-1"], /14~16학점/);
   // 양동고(2027): 스캔한 그림을 눈으로 보고 옮겼다
   assert.deepEqual([at("양동고", "2027").rules["3-2"].n, at("양동고", "2027").lack], [[1, 1, 1, 1, 1, 1], []]);
   // 불러온 뒤에도 까닭이 따라오고, 비워 둔 학기는 그룹으로 넣지 않는다

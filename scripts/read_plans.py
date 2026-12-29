@@ -504,7 +504,7 @@ def busan(folder, pool):
 # ---------- 나머지 시도: 학교알리미에 공시된 문서 ----------
 LEFT = {}  # {원본 파일 번호: 어느 묶음인지 알 수 없는 과목}
 KNOWN = {}  # 과목 이름. 문서에서 과목 칸을 찾고, 한 칸에 이어 적은 이름을 나눌 때 씁니다
-COURSE = re.compile(r"중점|예술|체육|특수|직업|대안|영재|IB|거점|전문")  # 여러 과정의 표가 있으면 이런 말이 없는 표를 먼저 봅니다
+COURSE = re.compile(r"중점|예술|음악|미술|체육|영어과|특수|직업|대안|영재|IB|거점|전문|(?<![1·,~] )2학년 교육과정 편제표\(")  # 여러 과정의 표가 있으면 이런 말이 없는 표를 먼저 봅니다
 
 
 def read_document(path):
@@ -527,7 +527,9 @@ def first_year():
 
 def from_document(plans):
     """한 학교의 같은 입학 연도 표들 → (학기, 표가 여럿인지, 합계가 맞는 학기). 과정마다 표가 다르면 일반 과정의 표를 씁니다"""
-    _, _, terms, same, left = max(plans, key=lambda p: (len(p[3]) - 9 * (len(p[4]) > 6), -len(p[4]) > -3, not COURSE.search(p[1][-50:])))
+    general = lambda p: not COURSE.search(p[1][-50:])
+    good = lambda p: len(p[3]) >= 3 and len(p[4]) <= 6  # 쓸 만하게 읽힌 표
+    _, _, terms, same, left = max(plans, key=lambda p: (good(p), good(p) and general(p), len(p[3]) - 9 * (len(p[4]) > 6), -len(p[4]) > -3, general(p)))
     kinds = {json.dumps([p[2][s][:3] for s in SEMS], ensure_ascii=False) for p in plans if len(p[3]) == 6}
     clear = set(same) | {s for s in SEMS if terms[s][3]}  # 합계가 맞거나, 고르는 수를 왜 알 수 없는지 분명한 학기
     if len(left) > 6 or len(same) < 3 and len(clear) < 6:  # 합계가 거의 맞지 않거나 묶음에 들지 못한 과목이 많으면 표의 모양을 잘못 읽은 것입니다
@@ -682,14 +684,16 @@ def main(folder):
     # 그림으로 올라오거나 표가 끊긴 원본을 눈으로 보고 옮긴 학기와, 원본을 열어 확인한 까닭
     hand = defaultdict(dict)
     with open(ROOT / "data" / "plan_hand.csv", encoding="utf-8", newline="") as f:
-        for code, _, year, sem, fix, groups, credit, text, source, _ in list(csv.reader(f))[1:]:
-            hand[code, year][sem] = (fix, groups, credit, text, source)
+        for code, _, year, sem, fix, groups, credit, text, source, _, care in list(csv.reader(f))[1:]:
+            hand[code, year][sem] = (fix, groups, credit, text, source, care)
     out, blank, many = [], [], set()
     for (code, year), found in sorted(tables.items()):  # 같은 입학 연도의 표가 여러 곳에 있으면 채울 수 있는 학기가 많은 것, 같으면 교육청에 낸 것
         for x in found:  # 옮겨 적은 뒤 원본이 바뀌었으면 쓰지 않습니다. 직접 옮긴 학기는 프로그램이 읽은 것보다 먼저 씁니다
             x["hand"] = {s: h for s, h in hand.get((code, year), {}).items() if h[4] == x["source"]}
             for sem in x["hand"]:
                 x["good"].pop(sem, None)
+            if set(x["hand"]) == {""}:  # 학과별 표만 있는 학교처럼, 원본을 보고 넣지 않기로 한 표
+                x["good"].clear()
         filled = lambda x: len({s for s in [*x["good"], *(s for s, h in x["hand"].items() if not h[3])] if s[:1] in ("2", "3")})
         best = max(found, key=lambda x: (filled(x), *x["rank"][1:]))
         name, seen = best["school"][1], best["hand"]
@@ -702,7 +706,7 @@ def main(folder):
         if upper:
             for sem, (fix, groups, read, care) in best["good"].items():
                 out.append([best["region"], name, code, year, sem, *packed(fix, groups), f"{read[0]:g}" if read and read[0] == read[1] else "", best["source"], care])
-        out += [[best["region"], name, code, year, sem, *seen[sem][:3], best["source"], ""] for sem in copied]
+        out += [[best["region"], name, code, year, sem, *seen[sem][:3], best["source"], seen[sem][5]] for sem in copied]
         told = {s: (x[3], x[:2]) for s, x in seen.items() if x[3]}  # 원본을 열어 확인한 까닭
         if copied or any(told):  # 표를 통째로 읽지 못했던 학교도 학기마다 까닭을 적습니다
             rest = best["gaps"].pop("", (why("empty"), None))
@@ -718,7 +722,7 @@ def main(folder):
         for sem, (text, draft) in best["gaps"].items():
             text, mine = told.get(sem, (text, None))
             if sem[:1] != "1" and sem not in copied:
-                blank.append([best["region"], name, code, year, sem, text, *(mine or (packed(*draft) if draft and any(n for n, _ in draft[1]) else ["", ""])), best["source"]])
+                blank.append([best["region"], name, code, year, sem, text, *(mine if mine and any(mine) else (packed(*draft) if draft and any(n for n, _ in draft[1]) else ["", ""])), best["source"]])
     out = [[*r[:9], "예" if r[2] in many else "", r[9]] for r in out]
     out.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4]))
     with open(ROOT / "data" / "plans.csv", "w", encoding="utf-8-sig", newline="") as f:

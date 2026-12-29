@@ -98,8 +98,10 @@ test("모든 일반고 × 학과 몇 개: 중복 없이, 시간표에 있는 학
 
 test("순서가 뒤집히면 알려 준다", () => {
   const offer = offerOf("화명고");
-  const w = E.warnings(m, { "2-1": ["미적분Ⅰ"], "2-2": ["대수"], "3-1": [] }, offer);
-  assert.ok(w.some((x) => x.text.includes("먼저 놓여")));
+  const say = (plan) => E.warnings(m, { ...empty(), ...plan }, offer).map((x) => x.text);
+  assert.ok(say({ "2-1": ["미적분Ⅰ"], "2-2": ["대수"] }).includes("「미적분Ⅰ」이 보통 먼저 배우는 「대수」보다 앞 학기에 있어요."));
+  assert.ok(say({ "3-1": ["미적분Ⅱ"], "3-2": ["미적분Ⅰ"] }).includes("「미적분Ⅱ」가 먼저 배워야 하는 「미적분Ⅰ」보다 앞 학기에 있어요."));
+  assert.ok(!say({ "2-1": ["정치", "윤리와 사상"], "2-2": ["사회와 문화", "현대사회와 윤리"] }).some((x) => /먼저/.test(x))); // 사회는 순서를 바꿔도 된다
 });
 
 test("주소에 저장한 계획을 그대로 되살린다", () => {
@@ -108,11 +110,28 @@ test("주소에 저장한 계획을 그대로 되살린다", () => {
   assert.deepEqual(E.decodeState(E.encodeState({ ...st, year: "2027" }), m), { ...st, year: "2027" }); // 불러온 편제표의 입학 연도
 });
 
+test("과목 순서: 꼭 지켜야 하는 순서(위계)와 보통의 순서를 나눈다", () => {
+  const pick = (names) => names.map((n) => m.needs(n).join());
+  assert.deepEqual(pick(["역학과 에너지", "화학 반응의 세계", "미적분Ⅱ", "영어Ⅱ", "일본어 회화", "심화 중국어", "고급 물리학", "정보과학"]), ["물리학", "화학", "미적분Ⅰ", "영어Ⅰ", "일본어", "중국어", "물리학", "정보"]);
+  // 국어와 사회의 선택 과목은 1학년 공통 과목만 배우면 어느 것부터 골라도 된다
+  for (const s of ref.subjects) if (["국어", "사회", "기술·가정/정보"].includes(s.group) && !s.adv) assert.ok(m.needs(s.name).every((p) => E.COMMON.includes(p)), s.name);
+  assert.deepEqual([m.before("정치"), m.before("미적분Ⅰ"), pick(["정치", "윤리와 사상", "미적분Ⅰ", "경제 수학", "한문 고전 읽기", "데이터 과학"])], [["사회와 문화"], ["대수"], ["", "", "", "", "", ""]]);
+  // 전국 편제표와 견준다: 위계가 있는 순서는 거의 모든 학교가 지키고, 보통의 순서는 절반을 넉넉히 넘는다
+  for (const [a, b, must] of m.edges) {
+    if (E.COMMON.includes(a)) { assert.ok(must, `${a} ${b}`); continue; }
+    const { n, first } = E.orderRate(m, plans, a, b);
+    if (n >= 30) assert.ok(first / n > (must ? 0.9 : 0.6), `${a} → ${b} ${first}/${n}`);
+  }
+  const rate = ([a, b]) => { const { n, first } = E.orderRate(m, plans, a, b); return first / n; };
+  assert.ok(rate(["물리학", "역학과 에너지"]) > 0.96 && rate(["사회와 문화", "정치"]) < 0.75);
+});
+
 test("노선도 자리가 겹치지 않는다", () => {
   const offer = offerOf("화명고");
   for (const g of E.GROUPS) {
     const map = E.lineMap(m, g, offer, new Set());
     const spots = map.nodes.map((n) => `${n.col},${n.row}`);
+    assert.ok(map.nodes.every((n) => m.byName.has(n.name) || E.COMMON.includes(n.name)), g);
     assert.equal(new Set(spots).size, spots.length, g);
   }
 });
@@ -461,6 +480,8 @@ test("앞 학기에 고를 수 있던 앞 과목을 고르지 않으면 막고, 
   assert.equal(wall({ "2-1": ["물리학", "화학"] }, "미적분Ⅱ"), ""); // 앞 과목을 모두 듣는 과목으로 배움
   assert.equal(wall({ "2-1": ["생명과학", "화학"] }, "전자기와 양자"), ""); // 물리학을 같은 학기에 고를 수 있음
   assert.equal(wall({ "2-1": ["물리학", "화학"] }, "경제"), ""); // 사회는 꼭 지켜야 하는 순서가 아님
+  const pair = (a, b) => wall({ "2-1": ["기하"] }, b, "3-1", { "2-1": { n: [1], set: { [a]: 0, 기하: 0 } }, "3-1": { n: [1], set: { [b]: 0, 경제: 0 } } });
+  assert.deepEqual([pair("영어Ⅰ", "영어Ⅱ"), pair("대수", "미적분Ⅰ"), pair("대수", "경제 수학"), pair("사회와 문화", "정치")], ["영어Ⅰ", "", "", ""]); // 노선도의 실선만 막는다
   assert.equal(wall({ "2-1": ["물리학", "화학"] }, "심화 중국어"), ""); // 중국어를 여는지 모름 (1학년에 배웠을 수도 있음)
   assert.equal(wall({ "2-1": ["물리학", "화학"] }, "생물의 유전", "3-1", { ...steps, 1: { n: [], set: { 생명과학: "fix" } } }), ""); // 1학년에 배움
   assert.equal(wall({}, "생물의 유전", "3-1", {}), ""); // 그룹을 아직 넣지 않음

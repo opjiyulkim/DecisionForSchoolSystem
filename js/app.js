@@ -256,7 +256,7 @@ function showOrder(list, before) {
   // 같은 과목을 건너뛰어 생긴 것끼리 묶어 한 문장으로 적습니다
   const skipped = [...new Set(list.filter((w) => w.ask).map((w) => w.ask))].map((p) => {
     const names = [...new Set(list.filter((w) => w.ask === p).map((w) => w.name))], few = names.slice(0, 3);
-    return `${few.map((n) => `「${n}」`).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}과목은` : E.josa(few.at(-1), "은/는").slice(-1)} ${E.josa(p, "을/를")} 먼저 배우는 과목이에요.`;
+    return `${few.map((n) => `「${n}」`).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}과목은` : E.josa(few.at(-1), "은/는").slice(-1)} ${E.josa(p, "을/를")} 먼저 배워야 하는 과목이에요.`;
   });
   const lines = [...skipped, ...list.filter((w) => !w.ask).map((w) => w.text)];
   box.innerHTML = list.length ? `<div><b>과목 순서가 맞지 않아요</b>${lines.slice(0, 3).map((x) => `<p>${esc(x)}</p>`).join("")}</div>
@@ -505,17 +505,18 @@ function mapSvg(tab, offer, mine, hl, m = E.lineMap(model, tab, offer, hl), W = 
   const H = 58, px = (c) => 34 + c * W, py = (r) => 46 + r * H;
   const pos = new Map(m.nodes.map((n) => [n.name, n]));
   const c = color(tab);
-  const lines = m.edges.map(([a, b]) => {
+  const lines = m.edges.map(([a, b, must]) => {
     const p = pos.get(a), q = pos.get(b), x1 = px(p.col), y1 = py(p.row), x2 = px(q.col), y2 = py(q.row);
     const known = (n) => E.COMMON.includes(n) || offer.has(n) || mine.has(n);
-    return `<path d="M${x1} ${y1}C${x1 + 46} ${y1} ${x1 + 26} ${y2} ${x1 + 76} ${y2}H${x2}" fill="none" stroke-width="6" stroke-linecap="round" style="stroke:${known(a) && known(b) ? c : "#d3d5d0"}"/>`;
-  });
-  lines.sort((a) => (a.includes("#d3d5d0") ? -1 : 1));
+    const lit = known(a) && known(b);
+    return { order: 2 * lit + !!must, svg: `<path class="${must ? "solid" : "dotted"}" d="M${x1} ${y1}C${x1 + 46} ${y1} ${x1 + 26} ${y2} ${x1 + 76} ${y2}H${x2}" fill="none" stroke-width="6" stroke-linecap="round"${must ? "" : ` stroke-dasharray="0.1 11"`} style="stroke:${lit ? c : "#d3d5d0"}"/>` };
+  }).sort((a, b) => a.order - b.order).map((x) => x.svg); // 밝은 선과 실선이 위에 오게 합니다
   const dots = m.nodes.map((n) => {
     const common = E.COMMON.includes(n.name), on = offer.has(n.name) || common, my = mine.has(n.name), later = on && !common && offer.later?.(n.name);
     const state = common ? "1학년 공통" : my ? "내 계획에 담김" : later ? "3학년 그룹에 있음" : on ? "2학년 개설" : "2학년 미개설";
-    const tail = my ? " ✓" : "";
-    return `<g class="stn${on || my ? "" : " off"}" ${common ? "" : `tabindex="0" role="button" data-info="${esc(n.name)}"`} aria-label="${esc(n.name)}, ${state}"><circle cx="${px(n.col)}" cy="${py(n.row)}" r="9" stroke-width="4" style="stroke:${my ? "var(--ink)" : on ? c : "#a9ada6"};fill:${my ? "var(--ink)" : on && !later ? c : "#fff"}"/><text x="${px(n.col) - 9}" y="${py(n.row) - 16}">${esc(n.name)}${tail}</text></g>`;
+    const tail = my ? " ✓" : "", need = model.needs(n.name), usual = model.before(n.name).filter((x) => !need.includes(x));
+    const way = [need.length && `먼저 배워야 하는 과목: ${need.join(", ")}`, usual.length && `보통 먼저 배우는 과목: ${usual.join(", ")}`].filter(Boolean).map((x) => `, ${x}`).join("");
+    return `<g class="stn${on || my ? "" : " off"}" ${common ? "" : `tabindex="0" role="button" data-info="${esc(n.name)}"`} aria-label="${esc(`${n.name}, ${state}${way}`)}"><circle cx="${px(n.col)}" cy="${py(n.row)}" r="9" stroke-width="4" style="stroke:${my ? "var(--ink)" : on ? c : "#a9ada6"};fill:${my ? "var(--ink)" : on && !later ? c : "#fff"}"/><text x="${px(n.col) - 9}" y="${py(n.row) - 16}">${esc(n.name)}${tail}</text></g>`;
   });
   const w = px(m.cols - 1) + tail, h = py(m.rows - 1) + 26;
   return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${lines.join("")}${dots.join("")}</svg>`;
@@ -528,12 +529,13 @@ function mapSection(recs) {
   // 시간표에 없어도 선택 그룹에 넣은 과목은 노선에 잇습니다. later: 3학년에만 있는 과목
   const open = { has: (n) => offer.has(n) || grouped(n), later: (n) => !offer.has(n) && !E.TERMS.some((t) => t[0] !== "3" && E.groupOf(st.rules[t], n) !== null) };
   const m = E.lineMap(model, tab, open, hl), mine = E.planned(E.withFixed(st.plan, st.rules, offer));
-  const c = color(tab);
+  const c = color(tab), hard = (list) => list.some(([a, b, must]) => must && !E.COMMON.includes(a) && model.byName.get(b)?.group === tab);
+  const free = m.edges.length && !hard(m.edges) && !hard(model.edges.filter((e) => !model.byName.get(e[1])?.adv)); // 국어와 사회처럼 선택 과목끼리는 위계가 없는 교과
   const svg = m.nodes.length ? `<div class="map" tabindex="0" role="group" aria-label="${tab} 과목 노선도">${mapSvg(tab, open, mine, hl, m)}</div>` : `<div class="map"><p class="empty">이 교과는 열리는 과목이 확인되지 않아 노선도를 그릴 수 없어요.</p></div>`;
-  return `<section id="sec-map" style="--c:${c}"><div class="sec-head"><div><h2>과목 노선도</h2><p>왼쪽에서 오른쪽으로 배우는 일반적인 순서예요. 공식 규정은 아니라서 학교마다 다를 수 있어요.</p></div></div>
-    <div class="tabs">${groups.map((g) => `<button type="button" data-tab="${g}" data-f="tab|${g}" aria-pressed="${g === tab}" style="--c:${color(g)}">${g}</button>`).join("")}</div>${svg}
-    <ul class="legend"><li class="f"><i></i>2학년에 열리는 과목 (공통 과목 포함)</li>${["3-1", "3-2"].some((t) => st.rules[t]) ? `<li><i></i>3학년 그룹에 있는 과목</li>` : ""}<li class="p"><i></i>내 계획에 담은 과목</li><li class="n"><i></i>2학년 시간표에 없는 과목</li></ul>
-    ${m.loose.length ? `<p class="loose">순서와 관계없이 들을 수 있는 과목: ${links(m.loose)}</p>` : ""}</section>`;
+  return `<section id="sec-map" style="--c:${c}"><div class="sec-head"><div><h2>과목 노선도</h2><p>실선은 앞 과목을 먼저 배워야 하는 순서, 점선은 보통 먼저 배우지만 꼭 그러지 않아도 되는 순서예요. 학교마다 다를 수 있어요.</p></div></div>
+    <div class="tabs">${groups.map((g) => `<button type="button" data-tab="${g}" data-f="tab|${g}" aria-pressed="${g === tab}" style="--c:${color(g)}">${g}</button>`).join("")}</div>${free ? `<p class="free">${tab}${E.josa(tab, "은/는").slice(-1)} 선택 과목끼리 꼭 지켜야 하는 순서가 없어요. ${m.edges.some(([a]) => E.COMMON.includes(a)) ? "1학년 공통 과목을 배우고 나면 " : ""}관심 있는 과목부터 골라도 돼요.</p>` : ""}${svg}
+    <ul class="legend"><li class="solid"><i></i>먼저 배워야 하는 순서</li><li class="dotted"><i></i>보통 먼저 배우는 순서</li><li class="f"><i></i>2학년에 열리는 과목 (공통 과목 포함)</li>${["3-1", "3-2"].some((t) => st.rules[t]) ? `<li><i></i>3학년 그룹에 있는 과목</li>` : ""}<li class="p"><i></i>내 계획에 담은 과목</li><li class="n"><i></i>2학년 시간표에 없는 과목</li></ul>
+    ${m.loose.length ? `<p class="loose">순서와 관계없이 들을 수 있는 과목: ${links(m.loose)}</p>` : ""}${m.late.length ? `<p class="loose">${tab} 선택 과목을 여럿 배운 뒤에 듣는 고급 과목: ${links(m.late)}</p>` : ""}</section>`;
 }
 
 function info(name) {
@@ -556,21 +558,26 @@ function info(name) {
   const seen = s.extra || s.adv ? E.openedBy(model, name) : [], plan = s.extra || s.adv ? E.plannedBy(model, plans, name) : { n: 0 };
   const who = [seen.length && `전국 2학년 시간표에서 ${seen.reduce((a, [, n]) => a + n, 0)}곳: ${seen.map(([type, n]) => `${type} ${n}`).join(", ")}`,
     plan.n && `편제표가 있는 학교 ${plan.of.toLocaleString()}곳 중 ${plan.n}곳 (${plan.grades.map((y) => `${y}학년`).join("·")})`].filter(Boolean);
+  // 앞뒤 과목. 꼭 지켜야 하는 순서와 보통의 순서를 나누고, 전국 편제표에서 실제로 먼저 여는 비율을 함께 적습니다
+  const need = model.needs(name), usual = model.before(name).filter((n) => !need.includes(n)), next = model.after(name).filter((n) => model.needs(n).includes(name)), free = model.after(name).filter((n) => !next.includes(n));
+  const rate = (p) => { const { n, first } = E.orderRate(model, plans, p, name); return n < 30 ? "" : `전국 편제표에서 이 과목을 여는 학교의 ${Math.round((100 * first) / n)}%가 먼저 열어요.`; };
   const rows = [
     ["구분", s.extra ? "선택 과목 안내서에 없는 과목" : `${s.group} · ${typeTag(s)}`],
     ["우리 학교", here.join("<br>") || nowhere],
     (s.extra || s.adv) && ["여는 학교", who.map(esc).join("<br>") || "전국 2학년 시간표와 학교 편제표에서 찾지 못했어요."],
     !s.extra && ["성적", s.adv ? "고급 과목이라 학교에 확인해 주세요" : s.group === "교양" ? "이수 여부만 적어요 (석차등급 없음)" : noRank ? "성취도로 평가해요 (석차등급 없음)" : "성취도와 석차등급(5등급)을 함께 적어요"],
-    model.before(name).length && ["먼저", link(model.before(name))],
-    model.after(name).length && ["다음", link(model.after(name))],
+    need.length && ["먼저", `${link(need)}<small>${need.some((n) => E.COMMON.includes(n)) ? "1학년 공통 과목이에요." : `먼저 배워야 하는 과목이에요. ${rate(need[0])}`}</small>`],
+    usual.length && ["먼저", `${link(usual)}<small>보통 먼저 배우지만, 배우지 않아도 고를 수 있어요. ${rate(usual[0])}</small>`],
+    next.length && ["다음", `${link(next)}<small>이 과목을 배워야 들을 수 있어요.</small>`],
+    free.length && ["이어서", `${link(free)}<small>보통 이어서 배우지만, 먼저 골라도 돼요.</small>`],
     why && ["추천 이유", why.map(esc).join("<br>")],
     ["자세히", s.extra ? "전문 교과이거나 학교가 따로 만든 과목일 수 있어요. 무엇을 배우는지는 학교에 물어보세요." : s.adv ? "과학 계열 고급 과목이라 어려울 수 있어요. 신청하기 전에 선생님과 상의해 보세요. 선택 과목 안내서에는 나오지 않아요." : `선택 과목 안내서 ${esc(s.page)}쪽`],
   ].filter(Boolean);
   // 그룹에 넣은 학기가 있으면 그 학기, 없으면 시간표에 있는 학기, 둘 다 없으면 아직 그룹을 넣지 않은 3학년 학기
   const ready = active().filter((x) => inRule.includes(x)), listed = t.filter((x) => active().includes(x));
   const may = ready.length ? ready : listed.length ? listed : t.length ? [] : active().filter((x) => x[0] === "3" && !st.rules[x]);
-  const spots = may.filter((x) => x[0] !== "3" || !wall(name, x)), need = !place && may.map((x) => wall(name, x)).find(Boolean);
-  if (need) rows.push(["순서", `앞 과목 ${esc(E.josa(need, "을/를"))} 앞 학기에 고르지 않았어요.${spots.length ? "" : " 그래서 담을 수 없어요."}`]);
+  const spots = may.filter((x) => x[0] !== "3" || !wall(name, x)), missed = !place && may.map((x) => wall(name, x)).find(Boolean);
+  if (missed) rows.push(["순서", `먼저 배워야 하는 ${esc(E.josa(missed, "을/를"))} 앞 학기에 고르지 않았어요.${spots.length ? "" : " 그래서 담을 수 없어요."}`]);
   const d = $("#detail");
   d.className = "";
   d.innerHTML = `<h3 id="d-title">${esc(name)}</h3>${s.about ? `<p class="about">${esc(s.about)}</p>` : ""}<dl>${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl>
@@ -929,7 +936,7 @@ function notes() {
     <li>불러온 학교 편제표는 학교가 교육청에 내거나 학교알리미에 공시한 계획이에요. 실제로 열리는 과목과 고르는 수는 바뀔 수 있고 잘못 읽은 곳이 있을 수 있으니 원본과 견주어 보세요. 편제표는 일반고와 자율고 것만 있고, 아직 없는 학교도 있어요.</li>
     <li>학교가 정한 필수 과목인지, 몇 과목을 고르는지는 시간표에 나오지 않아요. 학기마다 "선택 그룹 만들기"에서 넣으면 추천이 그 수에 맞춰져요.</li>
     <li>대학 권장과목은 2028학년도 기준이에요. 2027년에 입학하는 학생은 2030학년도 대입을 치르므로 바뀔 수 있어요.</li>
-    <li>앞 학기에 고를 수 있던 앞 과목을 고르지 않으면(예: 생명과학 없이 세포와 물질대사) 경고하고, 3학년 과목은 고를 수 없게 표시해요. 학교에 따라 들을 수 있는 경우도 있으니 선생님께 확인하세요.</li>
+    <li>먼저 배워야 하는 과목(노선도의 실선)을 앞 학기에 고를 수 있었는데 고르지 않으면(예: 생명과학 없이 세포와 물질대사) 경고하고, 3학년 과목은 고를 수 없게 표시해요. 학교에 따라 들을 수 있는 경우도 있으니 선생님께 확인하세요. 사회처럼 점선으로 이어진 과목은 순서와 관계없이 고를 수 있어요.</li>
     <li>학교에 없는 과목은 온라인학교나 공동교육과정으로 들을 수 있는지 학교에 물어보세요.</li></ul>
     <details><summary>자료 출처</summary><ul>
     <li>개설 과목: <a href="https://open.neis.go.kr" target="_blank" rel="noopener">나이스 교육정보 개방 포털</a> 고등학교 시간표</li>
@@ -937,6 +944,7 @@ function notes() {
     <li>대학별 권장과목: 연세대·고려대·한양대·중앙대·경희대·서울시립대·건국대·동국대·부산대는 대학 안내와 대입정보포털 어디가 자료(대학 카드에 근거 표시), 그 밖의 대학은 아래 안내서</li>
     <li>과목 소개: 서울특별시교육청교육연구정보원 <a href="https://www.data.go.kr/data/15175622/fileData.do" target="_blank" rel="noopener">「과목선택길라잡이 선택과목 안내」</a>(공공데이터포털)</li>
     <li>학과별 관련 과목: 서울특별시교육청교육연구정보원 「2026학년도 입학생을 위한 2022 개정 교육과정 선택 과목 안내서」</li>
+    <li>과목 순서: 실선은 <a href="https://www.jbecredit.kr/development/list/276" target="_blank" rel="noopener">전북특별자치도교육청 「고등학교 과목 선택 안내서」</a>의 과목 위계와 <a href="https://home.pen.go.kr/hscredit/cm/cntnts/cntntsView.do?cntntsId=3729&amp;mi=17411" target="_blank" rel="noopener">부산광역시교육청 선이수 과목 정보</a>, 점선은 전국 학교 편제표에서 먼저 여는 학교가 많은 순서</li>
     <li>고급 물리학 같은 과학 계열 고급 과목: 교육부 고시 제2022-33호 별책 20 「과학 계열 선택 과목 교육과정」</li>
     <li>서울대 권장과목: 서울대학교 2028학년도 대학 신입학생 입학전형 안내</li></ul></details>
     <p>입력한 내용은 이 기기와 주소창에만 남고 서버로 보내지 않아요. 챗봇에 직접 붙여넣은 글만 챗봇 서버로 보내져요.</p>`;

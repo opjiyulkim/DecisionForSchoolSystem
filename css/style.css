@@ -62,7 +62,7 @@ h2 { font-size: 1.6rem; font-weight: 800; letter-spacing: -.03em; margin: 0; lin
 .btn.main { background: var(--ink); color: #fff; } .btn.main:hover { background: #33363d; }
 .btn.quiet { border-color: transparent; background: none; padding: 10px; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
 .link { border: 0; background: none; padding: 0; color: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 4px; } .link:hover { text-decoration-color: currentColor; }
-.note { background: var(--sign-soft); border-left: 6px solid var(--sign); padding: 11px 16px; margin: 0 0 16px; }
+.note { background: var(--sign-soft); border-left: 6px solid var(--sign); padding: 11px 16px; margin: 0 0 16px; } #result > .note { margin-top: 16px; }
 
 /* 교육청에 올라온 학교 편제표. 아직 불러오지 않았으면 노랑(지금 할 일), 불러온 뒤에는 흰 바탕 */
 .official { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 28px; margin: 0 0 22px; padding: 16px 18px; background: var(--sign); border: 2px solid var(--ink); border-radius: 6px; }

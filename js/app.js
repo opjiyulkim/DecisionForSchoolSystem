@@ -7,6 +7,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const color = (group) => `var(--g${E.GROUPS.indexOf(group)})`;
 
 let model, targets, st = E.decodeState(""), offer = null, dept = null, chosen = [], tab = null;
+let lastSchool = ""; // 학교 칸을 비웠다가 같은 학교를 다시 고르면 담은 과목을 그대로 두기 위해 기억
+let mine = ""; // 주소로 다른 계획을 열었을 때 남겨 둔, 이 기기에 저장된 계획
 let lastDept = ""; // 학과 칸을 비웠다가 새로 골라도 바꾼 것으로 알아보기 위해 기억
 let notice = null; // 학과를 바꾸면서 정리한 내용
 let ready = false; // 자료를 다 불러와 화면을 한 번 그렸는지
@@ -63,8 +65,28 @@ function keepRules() {
   try { localStorage.setItem(RULES, JSON.stringify({ ...savedRules(), [st.school]: E.encodeState({ rules: st.rules, off: st.off, parked: st.parked, year: st.year }) })); } catch { /* 저장소를 못 쓰는 환경 */ }
 }
 
+// 친구가 준 계획 주소를 열고 과목을 누르면 저장된 내 계획을 덮어쓰므로, 먼저 따로 남겨 둡니다
+const MINE = `${KEY}-mine`;
+const tidy = (text) => E.encodeState(E.decodeState(text, model));
+function openAddress(text) {
+  try {
+    const own = localStorage.getItem(KEY) || "", { school, plan, rules } = E.decodeState(own, model);
+    if (!mine && school && (E.planned(plan).size || Object.keys(rules).length) && tidy(own) !== tidy(text)) localStorage.setItem(MINE, mine = own);
+  } catch { /* 저장소를 못 쓰는 환경 */ }
+  restore(text);
+}
+function forgetMine() {
+  mine = "";
+  try { localStorage.removeItem(MINE); } catch { /* 저장소를 못 쓰는 환경 */ }
+}
+function mineNote() {
+  const own = mine && E.decodeState(mine, model), school = own && model.schools.find((s) => s[3] === own.school);
+  return !school || tidy(mine) === tidy(E.encodeState(st)) ? "" : `<p class="note" role="status">주소에 담긴 다른 계획을 보고 있어요. 이 기기에 저장해 둔 ${esc(school[0])} 계획은 남겨 뒀어요. <button type="button" class="link" data-mine="back">저장해 둔 계획으로 돌아가기</button> <button type="button" class="link" data-mine="drop">지금 계획만 쓰기</button></p>`;
+}
+
 function sync(save = true) {
   const school = model.schools.find((s) => s[3] === st.school);
+  if (school) lastSchool = st.school;
   offer = school ? E.schoolOffer(model, school, st.off) : null;
   dept = model.ref.departments.find((d) => d.name === st.dept) || null;
   chosen = st.targets.map((id) => targets.find((t) => t.id === id));
@@ -95,7 +117,7 @@ function setDept(name) {
 }
 
 // ---------- 검색 입력 ----------
-function combo(id, { search, pick, clear }) {
+function combo(id, { search, pick, clear, chosen }) {
   const box = $(id), input = $("input", box), listId = `${input.id}-list`;
   const ul = document.createElement("ul");
   Object.assign(ul, { className: "list", id: listId, hidden: true });
@@ -125,7 +147,10 @@ function combo(id, { search, pick, clear }) {
   input.addEventListener("input", () => { if (!input.value.trim()) clear?.(); open(input.value); });
   input.addEventListener("focus", () => { input.select(); open(""); });
   input.addEventListener("click", () => { if (ul.hidden) open(""); });
-  input.addEventListener("blur", close);
+  input.addEventListener("blur", () => {
+    close();
+    if (input.value.trim() && chosen?.()) input.value = chosen(); // 치기만 하고 고르지 않았으면, 화면에 나온 것과 같은 이름으로 되돌립니다
+  });
   input.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -133,7 +158,7 @@ function combo(id, { search, pick, clear }) {
       if (ul.hidden) return open(input.value);
       at = (at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % (items.length || 1);
       mark();
-    } else if (e.key === "Enter") { e.preventDefault(); choose(Math.max(at, 0)); } else if (e.key === "Escape") close();
+    } else if (e.key === "Enter") { e.preventDefault(); if (!ul.hidden) choose(at); } else if (e.key === "Escape") close();
   });
   ul.addEventListener("pointerdown", (e) => e.preventDefault());
   ul.addEventListener("click", (e) => { const li = e.target.closest("[data-i]"); if (li) choose(+li.dataset.i); });
@@ -151,6 +176,7 @@ function combos() {
     },
     pick: (x, input) => {
       input.value = x.s[0];
+      if (!st.school && x.s[3] === lastSchool) st.school = lastSchool;
       if (st.school !== x.s[3]) {
         const { rules, off, parked, third, year, lost, broken } = E.decodeState(savedRules()[x.s[3]] || "", model);
         Object.assign(st, { school: x.s[3], plan: emptyPlan(), auto: [], rules, off, parked, year });
@@ -162,6 +188,7 @@ function combos() {
       sync();
     },
     clear: () => { st.school = ""; sync(); },
+    chosen: () => offer?.name,
   });
   combo("#c-dept", {
     search: (q) => {
@@ -174,6 +201,7 @@ function combos() {
     },
     pick: (x, input) => { input.value = x.d.name; setDept(x.d.name); },
     clear: () => setDept(""),
+    chosen: () => st.dept,
   });
   combo("#c-target", {
     search: (q) => {
@@ -199,13 +227,13 @@ function render() {
   const root = $("#result");
   [["#c-school", offer], ["#c-dept", dept], ["#c-target", chosen.length]].forEach(([id, on]) => $(id).closest(".field").classList.toggle("done", !!on));
   if (!offer) {
-    root.innerHTML = `<div class="start"><div><h2>학교를 고르면 과목 노선이 이어져요</h2><p>전국 고등학교 ${model.schools.length.toLocaleString()}곳의 ${model.year}학년도 2학년 시간표에서 우리 학교에 열리는 과목을 찾아, 희망 학과까지 가는 순서를 보여 드려요.</p><button type="button" class="btn main" data-example>예시로 둘러보기</button></div><div class="demo" inert>${mapSvg("과학", { has: (n) => !model.byName.get(n)?.adv }, new Set(["물리학", "역학과 에너지", "화학"]), new Set(), undefined, ...(innerWidth > 860 ? [] : [122, 112]))}</div></div>`;
+    root.innerHTML = `${mineNote()}<div class="start"><div><h2>학교를 고르면 과목 노선이 이어져요</h2><p>전국 고등학교 ${model.schools.length.toLocaleString()}곳의 ${model.year}학년도 2학년 시간표에서 우리 학교에 열리는 과목을 찾아, 희망 학과까지 가는 순서를 보여 드려요.</p><button type="button" class="btn main" data-example>예시로 둘러보기</button></div><div class="demo" inert>${mapSvg("과학", { has: (n) => !model.byName.get(n)?.adv }, new Set(["물리학", "역학과 에너지", "화학"]), new Set(), undefined, ...(innerWidth > 860 ? [] : [122, 112]))}</div></div>`;
     return;
   }
   const focus = document.activeElement?.dataset?.f;
   settle();
   const recs = E.recommend(model, { offer, dept, targets: chosen, rules: st.rules });
-  root.innerHTML = board(recs) + compare() + mapSection(recs);
+  root.innerHTML = mineNote() + board(recs) + compare() + mapSection(recs);
   if (focus) root.querySelector(`[data-f="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -360,10 +388,11 @@ function draftOf(t) {
 }
 
 function loadPlan(year) {
-  st.rules = E.usePlan(model, plans[st.school], year, st.rules, st.year);
+  const years = plans[st.school];
+  for (const [t, k] of Object.entries(st.parked)) k.rule = E.usePlan(model, years, year, { [t]: k.rule }, st.year)[t]; // 꺼 둔 학기에도 다른 해의 그룹을 남기지 않습니다
+  st.rules = E.usePlan(model, years, year, st.rules, st.year);
   st.year = year;
-  st.off = st.off.filter((t) => !st.rules[t]);
-  for (const t of Object.keys(st.rules)) delete st.parked[t];
+  for (const t of st.off) if (st.rules[t]) wake(t);
   notice = { got: true };
   applyRules();
 }
@@ -414,7 +443,7 @@ function board(recs) {
       const tip = open.length < n ? `<p class="tip few">지금 고를 수 있는 과목이 ${open.length}개뿐이에요. 앞 학기에 고른 과목을 바꾸거나 학교에 물어보세요.</p>`
         : spare.length ? `<p class="tip">남은 ${short}자리는 ${new Set(spare.map((x) => model.byName.get(x).group)).size === 1 ? `${esc(model.byName.get(spare[0]).group)} ` : ""}후보에서 골라 보세요.</p>`
         : wait ? `<p class="tip">앞 학기의 빈자리를 먼저 고르면 후보가 나와요.</p>` : "";
-      return `<section class="grp"><h4><span>${esc(E.groupName(model, rule, g))} <b>${all.length}과목 중 ${n}과목</b></span><span class="slots${left < 0 ? " bad" : left ? "" : " ok"}">${slots}${state}</span></h4>${tip}<ul class="subs">${[...shown, ...(open.length <= 8 ? rest : [])].map(line).join("")}</ul>${open.length > 8 ? more(`${"abcdefgh"[g]}${t}`, `이 그룹의${shown.length ? " 다른" : ""} 과목`, rest, !shown.length) : ""}${more(`${E.LETTERS[g]}${t}`, WALL, stuck)}${gone.length ? `<p class="tip gone">앞 학기에 고른 과목은 뺐어요: ${links(gone)}</p>` : ""}</section>`;
+      return `<section class="grp"><h4><span>${esc(E.groupName(model, rule, g))} <b>${all.length}과목 중 ${n}과목</b></span><span class="slots${left < 0 ? " bad" : left ? "" : " ok"}">${slots}${state}</span></h4>${tip}<ul class="subs">${[...shown, ...(open.length <= 8 ? rest : [])].map(line).join("")}</ul>${open.length > 8 ? more(`${E.LETTERS[g].toLowerCase()}${t}`, `이 그룹의${shown.length ? " 다른" : ""} 과목`, rest, !shown.length) : ""}${more(`${E.LETTERS[g]}${t}`, WALL, stuck)}${gone.length ? `<p class="tip gone">앞 학기에 고른 과목은 뺐어요: ${links(gone)}</p>` : ""}</section>`;
     }).join("");
     const lost = picked.filter((n) => E.groupOf(rule, n) === null), out = listed.filter((n) => E.groupOf(rule, n) === null && !(given && grouped(n))).sort(byGroup);
     const must = fixed.length ? `<section class="grp"><h4><span>모두 듣는 과목 <b>${fixed.length}과목, 계획에 들어가요</b></span></h4><div class="fixed">${fixed.map((n) => `<button type="button" style="--c:${color(model.byName.get(n).group)}" data-info="${esc(n)}">${esc(n)}</button>`).join("")}</div></section>` : "";
@@ -831,8 +860,7 @@ function importRules() {
   }
   st.rules = rules;
   delete st.year; // 친구가 준 그룹이라 어느 해 편제표인지 새로 알아봅니다
-  st.off = st.off.filter((t) => !rules[t]);
-  for (const t of Object.keys(rules)) delete st.parked[t];
+  for (const t of st.off) if (rules[t]) wake(t);
   offer = E.schoolOffer(model, school, st.off);
   incoming = null;
   notice = { got: true, third, lost };
@@ -901,15 +929,20 @@ document.addEventListener("pointercancel", (e) => { if (e.pointerId === drag?.id
 document.addEventListener("touchmove", (e) => { if (drag?.ghost) e.preventDefault(); }, { passive: false });
 document.addEventListener("contextmenu", (e) => { if (e.target.closest?.("[data-chip]") && (drag?.touch || drag?.ghost)) e.preventDefault(); });
 
+/** 꺼 둔 학기를 켜고, 그때 담아 둔 과목을 되살립니다 */
+function wake(t) {
+  const back = st.parked[t], had = E.planned(st.plan);
+  st.plan[t] = (back?.plan || []).filter((n) => !had.has(n));
+  st.auto = [...st.auto, ...(back?.auto || []).filter((n) => st.plan[t].includes(n))];
+  delete st.parked[t];
+  st.off = st.off.filter((x) => x !== t);
+}
+
 /** 학기를 끄면 그 학기의 그룹과 과목을 치워 두고, 다시 켜면 되살립니다. */
 function setTerm(t, on) {
   if (on) {
-    const back = st.parked[t], mine = E.planned(st.plan);
-    if (back?.rule) st.rules[t] = back.rule;
-    st.plan[t] = (back?.plan || []).filter((n) => !mine.has(n));
-    st.auto.push(...(back?.auto || []).filter((n) => st.plan[t].includes(n)));
-    delete st.parked[t];
-    st.off = st.off.filter((x) => x !== t);
+    if (st.parked[t]?.rule) st.rules[t] = st.parked[t].rule;
+    wake(t);
   } else {
     const auto = st.plan[t].filter((n) => st.auto.includes(n));
     if (st.rules[t] || st.plan[t].length) st.parked[t] = { rule: st.rules[t], plan: st.plan[t], auto };
@@ -978,7 +1011,7 @@ function toggle(name, term) {
 document.addEventListener("click", async (e) => {
   if (justDragged) return;
   if (e.target === $("#detail")) return !$("#detail").className && $("#detail").close(); // 그룹이나 질문을 고치다가 바깥을 눌러 잃지 않게
-  const b = e.target.closest("[data-toggle],[data-info],[data-back],[data-hush],[data-jump],[data-fill],[data-clear],[data-copy],[data-print],[data-tab],[data-untarget],[data-close],[data-example],[data-rule],[data-ask],[data-asksubject],[data-askgo],[data-share],[data-sharecopy],[data-sharesend],[data-import],[data-learned],[data-unfix],[data-onoff],[data-undo],[data-addtext],[data-chip],[data-num],[data-kind],[data-put],[data-addgroup],[data-delgroup],[data-split],[data-saverule],[data-norule],[data-dropown],[data-plan],[data-load]");
+  const b = e.target.closest("[data-toggle],[data-info],[data-back],[data-hush],[data-jump],[data-fill],[data-clear],[data-copy],[data-print],[data-tab],[data-untarget],[data-close],[data-example],[data-rule],[data-ask],[data-asksubject],[data-askgo],[data-share],[data-sharecopy],[data-sharesend],[data-import],[data-learned],[data-unfix],[data-onoff],[data-undo],[data-addtext],[data-chip],[data-num],[data-kind],[data-put],[data-addgroup],[data-delgroup],[data-split],[data-saverule],[data-norule],[data-dropown],[data-plan],[data-load],[data-mine]");
   if (!b) return;
   const d = b.dataset;
   if ("toggle" in d) { toggle(d.toggle, d.term); if (b.closest("dialog")) $("#detail").close(); }
@@ -1004,6 +1037,11 @@ document.addEventListener("click", async (e) => {
     try { await navigator.clipboard.writeText(box.value); b.textContent = "복사했어요"; } catch { box.focus(); box.select(); b.textContent = "위 링크를 직접 복사해 주세요"; }
   } else if ("sharesend" in d) navigator.share({ title: `${offer.name} 선택 그룹`, url: $("#sharelink").value }).catch(() => { /* 보내기를 취소함 */ });
   else if ("import" in d) importRules();
+  else if ("mine" in d) {
+    const own = mine;
+    forgetMine();
+    if (d.mine === "back") { restore(own); if (Object.keys(st.rules).length) keepRules(); sync(); } else render();
+  }
   else if ("plan" in d) openPlan(d.plan);
   else if ("load" in d) { loadPlan(d.load); $("[data-fill]")?.focus({ preventScroll: true }); }
   else if ("onoff" in d) setTerm(d.onoff, st.off.includes(d.onoff));
@@ -1042,6 +1080,7 @@ document.addEventListener("click", async (e) => {
   else if ("untarget" in d) { st.targets = st.targets.filter((x) => x !== d.untarget); notice = null; sync(); }
   else if ("example" in d) showExample(b);
   else if ("copy" in d) {
+    history.replaceState(null, "", "#" + E.encodeState(st)); // 저장해 둔 계획을 되살렸을 때는 주소창에 아직 계획이 없습니다
     try { await navigator.clipboard.writeText(location.href); b.textContent = "복사했어요"; } catch { b.textContent = "주소창의 주소를 복사해 주세요"; }
   }
 });
@@ -1083,9 +1122,10 @@ async function start() {
   targets = E.allTargets(ref);
   combos();
   const shared = () => (location.hash.startsWith("#g=") ? location.hash.slice(3) : "");
-  let saved = shared() ? "" : location.hash.slice(1);
-  if (!saved) try { saved = localStorage.getItem(KEY) || ""; } catch { /* 저장소를 못 쓰는 환경 */ }
-  restore(saved);
+  const address = shared() || !location.hash.includes("=") ? "" : location.hash.slice(1);
+  let saved = "";
+  try { saved = localStorage.getItem(KEY) || ""; mine = localStorage.getItem(MINE) || ""; } catch { /* 저장소를 못 쓰는 환경 */ }
+  if (address) openAddress(address); else restore(saved);
   ready = true;
   const typing = document.activeElement;
   if (typing?.closest?.(".combo") && typing.value) typing.dispatchEvent(new Event("input")); // 입력하던 칸의 목록을 엽니다
@@ -1095,7 +1135,7 @@ async function start() {
   // 과목 번호가 다른 옛 자료가 남아 있으면 쓰지 않습니다. 이 파일이 없어도 나머지 기능은 그대로입니다
   loaded = get(`plans.json?${ref.stamp}`).then((p) => { if (p.stamp === ref.stamp) arrive(p.schools); }).catch(() => { /* 편제표 없이 씁니다 */ });
   // "결과로 바로 가기"(#result) 같은 주소는 저장된 계획이 아닙니다
-  addEventListener("hashchange", () => { if (location.hash.length > 1 && !location.hash.includes("=")) return; if (shared()) receive(shared()); else if (location.hash.slice(1) !== E.encodeState(st)) restore(location.hash.slice(1)); });
+  addEventListener("hashchange", () => { if (location.hash.length > 1 && !location.hash.includes("=")) return; if (shared()) receive(shared()); else if (location.hash.slice(1) !== E.encodeState(st)) { $("#detail").close(); openAddress(location.hash.slice(1)); } });
 }
 
 start().catch((e) => {

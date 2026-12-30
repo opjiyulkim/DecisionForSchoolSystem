@@ -19,7 +19,7 @@ from plan_doc import doc_terms, items_of, plain as short, plans_of
 from plan_grid import grid_terms, read_grid
 from plan_said import conditions, lexicon, unwrap
 from plan_web import busan_terms, read_busan
-from plan_why import both, last, odd_sum, those, why, wrong_sum
+from plan_why import NOW, both, last, odd_sum, those, why, wrong_sum
 
 ROOT = Path(__file__).resolve().parent.parent
 SEMS = ["1-1", "1-2", "2-1", "2-2", "3-1", "3-2"]
@@ -623,7 +623,7 @@ def settled(sem, totals):
 NO_TABLE = {  # 표를 아예 쓰지 못한 까닭
     "nothing": "학교가 공시한 문서에서 이 입학 연도의 3년 편제표를 글자로 찾지 못했어요. 표가 그림으로 들어 있거나 빠져 있어요.",
     "blank": "올라온 파일에서 2·3학년 과목이 적힌 표를 글자로 찾지 못했어요.",
-    "grades": "학교가 공시한 문서에 올해 1·2·3학년이 배우는 과목만 있고, 이 입학 연도의 3년 편제표는 없어요.",
+    "grades": f"학교가 공시한 문서에 {NOW} 1·2·3학년이 배우는 과목만 있고, 이 입학 연도의 3년 편제표는 없어요.",
     "shape": "표의 모양이 보통과 달라서, 앱이 어떤 과목이 한 묶음인지 제대로 읽지 못했어요."}
 WRONG_YEAR = "올라온 파일의 제목이나 내용이 {}년 입학생의 것이 아니에요. 학교가 다른 해의 파일을 올린 것 같아요."
 OLD_BOOK = "올라온 표에 예전 교육과정 과목({})이 들어 있어서, {}년 입학생의 표가 아닌 것 같아요."

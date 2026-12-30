@@ -810,6 +810,56 @@ test("앞 과목과 뒤 과목을 같은 학기에 담지 않게, 앞 과목을 
   assert.ok(!where("미적분Ⅱ") || E.TERMS.indexOf(where("미적분Ⅰ")) < E.TERMS.indexOf(where("미적분Ⅱ")), `${where("미적분Ⅰ")} ${where("미적분Ⅱ")}`);
 });
 
+test("뒤 과목이 앞 과목보다 앞 학기에만 열리면, 앞 과목을 더 앞 학기로 옮겨 함께 담는다", () => {
+  // 전주고: 미적분Ⅰ은 2학년 1학기와 3학년 2학기에, 미적분Ⅱ는 2학년 2학기에만 연다. 미적분Ⅰ을 3학년에 두면 미적분Ⅱ를 들을 수 없다
+  const offer = offerOf("전주고"), t = target("서울대:의과대학"), at = (plan, n) => E.TERMS.find((x) => plan[x].includes(n));
+  for (const year of ["2026", "2027"]) {
+    const rules = E.usePlan(m, plans[offer.code], year, {}), recs = (d, targets = []) => E.recommend(m, { offer, dept: dept(d), targets, rules });
+    for (const d of ["의예과", "기계공학과", "컴퓨터공학과"]) { const plan = E.autoFill(m, recs(d), offer, empty(), rules); assert.deepEqual([at(plan, "대수"), at(plan, "미적분Ⅰ"), at(plan, "미적분Ⅱ")], ["2-1", "2-1", "2-2"], `${year} ${d}`); }
+    const plan = E.autoFill(m, recs("의예과", [t]), offer, empty(), rules);
+    assert.ok(E.evaluate(m, t, offer, E.withFixed(plan, rules, offer), rules).every((r) => ["done", "later"].includes(r.state)));
+    assert.ok(E.TERMS.every((x) => E.usage(plan, rules, x).every(([a, b]) => a <= b)));
+    // 대수와 같은 학기가 된 까닭을 알려 준다. 고른 자리에 붙는 경고는 아니다
+    assert.deepEqual(E.warnings(m, plan, offer, rules).map((w) => [w.name, w.brief, w.text]), [["미적분Ⅰ", undefined, "「미적분Ⅰ」과 보통 먼저 배우는 「대수」가 같은 학기예요. 「미적분Ⅱ」를 들으려면 이렇게 들어야 해요. 함께 들을 수 있는지 학교에 확인해 주세요."]]);
+    // 직접 고른 미적분Ⅰ의 학기는 바꾸지 않는다
+    const mine = E.autoFill(m, recs("의예과"), offer, { ...empty(), "3-2": ["미적분Ⅰ"] }, rules);
+    assert.deepEqual([at(mine, "미적분Ⅰ"), at(mine, "미적분Ⅱ")], ["3-2", undefined]);
+  }
+  // 앞 학기에 자리가 하나뿐이면 옮기지 않고, 앞 과목은 원래 자리에 둔다
+  const any = unknown("안산고"), rules = (n) => ({ "2-1": { n: [n], set: { 대수: 0, 미적분Ⅰ: 0, 세계사: 0 } }, "2-2": one("미적분Ⅱ", "음악"), "3-1": one("논술", "보건"), "3-2": one("미적분Ⅰ", "논술") });
+  const fill = (n) => E.autoFill(m, E.recommend(m, { offer: any, dept: { name: "가상 학과", subjects: ["미적분Ⅱ"] }, rules: rules(n) }), any, empty(), rules(n));
+  assert.deepEqual(fill(2), { ...empty(), "2-1": ["대수", "미적분Ⅰ"], "2-2": ["미적분Ⅱ"] });
+  assert.deepEqual([at(fill(1), "대수"), at(fill(1), "미적분Ⅰ"), at(fill(1), "미적분Ⅱ")], ["2-1", "3-2", undefined]);
+  // 뒤 학기로 나눠 들을 수 있거나, 학교가 두 과목을 같은 학기에 모두 듣게 하면 까닭을 붙이지 않는다
+  const say = (r, plan) => E.warnings(m, { ...empty(), ...plan }, any, r).filter((w) => w.name === "미적분Ⅰ").map((w) => w.text), short = ["「미적분Ⅰ」과 보통 먼저 배우는 「대수」가 같은 학기예요."], picks = { "2-1": ["대수", "미적분Ⅰ"], "2-2": ["미적분Ⅱ"] };
+  assert.ok(say(rules(2), picks)[0].includes("이렇게 들어야 해요"));
+  assert.deepEqual(say({ ...rules(2), "2-2": { n: [1], set: { 미적분Ⅰ: 0, 미적분Ⅱ: 0 } }, "3-1": one("미적분Ⅱ", "보건") }, picks), short);
+  assert.deepEqual(say({ ...rules(2), "2-1": fixed("대수", "미적분Ⅰ") }, { "2-2": ["미적분Ⅱ"] }), short);
+});
+
+test("서울대에서 지원 유형에 따라 권장과목이 다른 곳은 조건마다 유형을 적는다", () => {
+  const split = T.filter((t) => t.univ === "서울대" && t.reqs.some((r) => r.level));
+  assert.deepEqual(split.map((t) => t.name).sort(), ["서울대 간호대학", "서울대 생활과학대학 식품영양학과", "서울대 생활과학대학 의류학과"]);
+  for (const t of split) {
+    assert.ok(t.note.includes("지원 유형에 따라"), t.name);
+    for (const r of t.reqs) assert.equal(r.level, r.label.startsWith("제2외국어") ? "유형 1" : "유형 2", `${t.name} ${r.label}`);
+  }
+  // 챗봇에 묻는 글에도 어느 유형의 조건인지 적는다. 유형이 하나인 곳에는 적지 않는다
+  const offer = offerOf("대구여고"), text = (id) => E.askText(m, { offer, dept: dept("간호학과"), targets: [target(id)], plan: empty(), rules: {} });
+  assert.ok(text("서울대:간호대학").includes("- 서울대 간호대학: 제2외국어/한문 1과목 이상 (유형 1로 지원할 때)") && text("서울대:간호대학").includes("- 서울대 간호대학: 과학 진로 선택 3과목 이상 (유형 2로 지원할 때)"));
+  assert.ok(!text("서울대:의과대학").includes("유형"));
+  // 어느 모집단위를 골라도 글을 만들 수 있다 (안내서 부록에서 온 대학은 조건에 등급이 없다)
+  for (const t of T) assert.ok(!/undefined|null|NaN/.test(text(t.id)), t.name);
+});
+
+test("화면 문구와 자료에 해가 바뀌면 틀리는 말(올해, 내년)이 없다", () => {
+  for (const n of ["plans.json", "reference.json", "schools.json"]) assert.ok(!/올해|내년|작년|지난해/.test(JSON.stringify(load(n))), n);
+  for (const f of ["../js/app.js", "../js/engine.js", "../index.html"]) {
+    const shown = readFileSync(new URL(f, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((x) => x.replace(/(^|\s)\/\/ .*$/, ""));
+    assert.deepEqual(shown.filter((x) => /올해|내년|작년|지난해/.test(x)), [], f);
+  }
+});
+
 test("표기를 고친 과목은 예전 이름으로 만든 링크에서도 찾는다", () => {
   const old = Object.entries(ref.renamed);
   assert.ok(old.length > 10 && old.every(([a, b]) => !m.byName.has(a) && m.byName.has(b) && m.codes.get(E.subjectCode(a)) === b));

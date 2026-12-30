@@ -476,7 +476,7 @@ function board(recs) {
   const sample = st.example ? `<p class="note">둘러보기용 예시예요. 그룹과 숫자는 지어낸 값이라 ${esc(offer.name)}의 실제 편제와 달라요. "그룹 고치기"로 바꿀 수 있어요.</p>`
     : demo === st.school ? `<p class="note">둘러보기용 예시예요. ${now ? `${esc(offer.name)}의 실제 편제표를 썼어요. ` : ""}우리 학교는 맨 위에서 고를 수 있어요.</p>` : "";
   const year1 = E.learned(st.rules, offer).sort(byGroup), told = new Set(E.learned(st.rules)), given = new Set(now ? E.learned(now.rules) : []);
-  const taken = year1.length ? `<p class="must">1학년에 배우는 과목: ${year1.map((n) => (given.has(n) || !told.has(n) ? links([n]) : `${esc(n)} <button type="button" class="link" data-learned="${esc(n)}" aria-label="${esc(n)} 1학년에 배우는 과목에서 빼기">빼기</button>`)).join(", ")}${year1.some((n) => !told.has(n)) ? ` <small>(올해 ${model.year}년 1학년이 모두 배우는 과목이라 2·3학년 추천에서 뺐어요)</small>` : ""}</p>` : "";
+  const taken = year1.length ? `<p class="must">1학년에 배우는 과목: ${year1.map((n) => (given.has(n) || !told.has(n) ? links([n]) : `${esc(n)} <button type="button" class="link" data-learned="${esc(n)}" aria-label="${esc(n)} 1학년에 배우는 과목에서 빼기">빼기</button>`)).join(", ")}${year1.some((n) => !told.has(n)) ? ` <small>(${model.year}학년도 1학년이 모두 배우는 과목이라 2·3학년 추천에서 뺐어요)</small>` : ""}</p>` : "";
   const voc = offer.kind === "특성화고" ? `<p class="note">특성화고는 전문교과 비중이 커서, 이 추천은 보통교과 중심으로만 봐 주세요.</p>` : "";
   const blind = offer.missing.filter((n) => !now?.same.includes(`2-${n}`));
   const gap = blind.length ? `<p class="note">이 학교는 나이스에 ${blind.join("·")}학기 시간표가 올라와 있지 않아요. 그 학기에 열리는 과목이 추천의 3학년 칸에 나타날 수 있으니 학교 편제표와 함께 봐 주세요.</p>` : "";
@@ -572,7 +572,7 @@ function info(name) {
   const inRule = E.TERMS.filter((x) => typeof E.groupOf(st.rules[x], name) === "number");
   const here = [
     learned && "1학년에 배우는 과목이에요.",
-    first && `올해 ${model.year}년 1학년이 모두 배우는 과목이에요.`,
+    first && `${model.year}학년도 1학년이 모두 배우는 과목이에요.`,
     fixed.length && `${say(fixed)}에 모두 듣는 과목이에요.`,
     inRule.length && `${say(inRule)} 선택 그룹에 있어요.`,
     t.length ? `${say(t)} 시간표에 있어요.` : [...fixed, ...inRule].some((x) => x[0] === "2") && !s.extra && !offer.missing.length && `${model.year}학년도 2학년 시간표에는 보이지 않았어요.`,
@@ -961,8 +961,8 @@ function fill() {
 
 function notes() {
   $("#notes").innerHTML = `<h2>꼭 확인하세요</h2><ul>
-    <li>개설 과목은 ${model.year}학년도 2학년 시간표에서 4월과 10월 각 2주를 뽑은 것이에요. 빠진 과목이 있을 수 있고, 내년 편제는 달라질 수 있어요. 최종 선택은 학교 편제표와 선생님 안내를 따르세요.</li>
-    <li>1학년에 배우는 과목은 올해 ${model.year}년 1학년이 모두 배우는 과목이에요. 학교 편제표를 불러오면 그 입학 연도의 편제표를 따라요.</li>
+    <li>개설 과목은 ${model.year}학년도 2학년 시간표에서 4월과 10월 각 2주를 뽑은 것이에요. 빠진 과목이 있을 수 있고, ${model.year + 1}학년도 편제는 달라질 수 있어요. 최종 선택은 학교 편제표와 선생님 안내를 따르세요.</li>
+    <li>1학년에 배우는 과목은 ${model.year}학년도 1학년이 모두 배우는 과목이에요. 학교 편제표를 불러오면 그 입학 연도의 편제표를 따라요.</li>
     <li>3학년 과목은 시간표로 확인할 수 없어요. 2022 개정 교육과정으로 배우는 3학년은 2027년에 처음 생겨요. 학교 편제표를 불러오거나, 없으면 직접 넣어 주세요.</li>
     <li>불러온 학교 편제표는 학교가 교육청에 내거나 학교알리미에 공시한 계획이에요. 실제로 열리는 과목과 고르는 수는 바뀔 수 있고 잘못 읽은 곳이 있을 수 있으니 원본과 견주어 보세요. 편제표는 일반고와 자율고 것만 있고, 아직 없는 학교도 있어요.</li>
     <li>학교가 정한 필수 과목인지, 몇 과목을 고르는지는 시간표에 나오지 않아요. 학기마다 "선택 그룹 만들기"에서 넣으면 추천이 그 수에 맞춰져요.</li>

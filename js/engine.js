@@ -566,11 +566,29 @@ export function autoFill(model, recs, offer, plan, rules = {}, past = {}) {
   const shut = new Set(); // 동점이라 비워 둔 그룹. 덜 관련 있는 과목이 그 자리를 채우지 않게 합니다
   const key = (t, n) => `${t}|${groupOf(rules[t], n)}`, full = (k) => { const [t, g] = k.split("|"), [used, max] = usage(next, rules, t)[g]; return used >= max; };
   const room = (t, n) => !shut.has(key(t, n)) && !full(key(t, n));
+  const copy = () => Object.fromEntries(TERMS.map((t) => [t, [...next[t]]]));
+  /** n을 t에 담을 수 있게, t와 같거나 늦은 학기에 있는 앞 과목을 더 앞 학기로 옮깁니다. 앞 학기에 열지 않거나 모두 듣는 과목이면 같은 학기까지는 그대로 둡니다.
+   *  앞 학기에도 여는데 자리가 없거나 직접 담은 과목이면 옮기지 않습니다. 그때는 n을 t에 담지 않습니다 */
+  const pull = (n, t) => {
+    const undo = next;
+    next = copy();
+    for (const p of model.ahead(n)) {
+      const now = at(p);
+      if (!now || order[now] < order[t]) continue;
+      const early = inGroup(p, all).filter((x) => order[x] < order[t]).reverse();
+      if (now === t && (!next[t].includes(p) || !early.length)) continue;
+      const x = next[now]?.includes(p) && !mine.has(p) && early.find((x) => rules[x] && room(x, p) && model.ahead(p).every((q) => !at(q) || order[at(q)] <= order[x]));
+      if (!x) { next = undo; return false; }
+      next[now] = next[now].filter((y) => y !== p);
+      next[x].push(p);
+    }
+    return true;
+  };
   const place = (r, trail) => {
     if (at(r.name)) return true;
     if (trail.includes(r.name) || r.subject.adv) return false;
     const undo = next;
-    next = Object.fromEntries(TERMS.map((t) => [t, [...next[t]]]));
+    next = copy();
     const fail = () => { next = undo; return false; };
     let floor = 0;
     for (const p of model.ahead(r.name)) {
@@ -579,19 +597,10 @@ export function autoFill(model, recs, offer, plan, rules = {}, past = {}) {
       // 앞 과목이 든 그룹이 다 찼으면 이 과목도 담지 않습니다. 앞 과목을 그룹에 넣지 않았으면 알 수 없으니 막지 않습니다.
       else if (inGroup(p, all).length) return fail();
     }
-    // 앞 과목 다음 학기에 열리면 그 학기, 아니면 같은 학기
-    const terms = inGroup(r.name);
-    const t = [...terms.filter((x) => order[x] >= floor), ...terms.filter((x) => order[x] === floor - 1)].find((x) => room(x, r.name));
+    // 앞 과목 다음 학기에 열리면 그 학기에, 아니면 앞 과목을 더 앞으로 옮길 수 있는 학기에 담습니다 (전주고는 미적분Ⅰ을 2-1과 3-2에, 미적분Ⅱ를 2-2에만 엽니다)
+    const terms = inGroup(r.name).filter((x) => room(x, r.name));
+    const t = terms.find((x) => order[x] >= floor) || terms.filter((x) => order[x] < floor).reverse().find((x) => pull(r.name, x));
     if (!t) return fail();
-    // 앞 과목과 같은 학기가 되면, 앞 과목을 더 앞 학기로 옮깁니다. 앞 학기에도 여는데 자리가 없거나 직접 담은 과목이면 옮기지 않고, 이 과목을 담지 않습니다
-    for (const p of model.ahead(r.name).filter((x) => next[t].includes(x))) {
-      const early = inGroup(p, all).filter((x) => order[x] < order[t]).reverse();
-      if (!early.length) continue;
-      const x = !mine.has(p) && early.find((x) => rules[x] && room(x, p) && model.ahead(p).every((q) => !at(q) || order[at(q)] <= order[x]));
-      if (!x) return fail();
-      next[t] = next[t].filter((n) => n !== p);
-      next[x].push(p);
-    }
     next[t].push(r.name);
     return true;
   };
@@ -695,6 +704,13 @@ export function warnings(model, plan, offer, rules = {}, past = {}) {
   const mine = withFixed(plan, rules, offer);
   rules = { ...past.rules, ...rules };
   plan = withFixed({ ...plan, ...past.plan }, rules, offer);
+  /** 점선 순서인 p와 n이 같은 학기인데, n 다음 과목까지 들으려면 그럴 수밖에 없는 학교면 까닭을 덧붙입니다. 뒤 학기 그룹을 다 알고, 둘 다 학교가 정한 과목은 아닐 때만 */
+  const only = (p, n, t) => {
+    const when = (x) => termsOf(offer, rules, x), later = (a, b) => order[b] > order[a], set = fixedIn(rules, t);
+    if ((set.includes(p) && set.includes(n)) || !TERMS.every((x) => rules[x] || !later(t, x))) return "";
+    const d = model.after(n).find((d) => { const to = placeOf(plan, d); return to && later(t, to) && model.needs(d, offer).includes(n) && !when(p).some((a) => when(n).some((b) => later(a, b) && when(d).some((c) => later(b, c)))); });
+    return d ? ` ${josa(d, "을/를")} 들으려면 이렇게 들어야 해요. 함께 들을 수 있는지 학교에 확인해 주세요.` : "";
+  };
   for (const t of TERMS) for (const n of mine[t] || []) {
     // 위계가 있고 앞 학기에 고를 수 있던 앞 과목일 때만 고른 자리에 바로 띄웁니다(term, brief). 학교가 같은 학기에 열거나 열지 않아서 생긴 것과 점선 순서는 아래 목록에만 적습니다.
     // unsure: 앞 과목을 여는 학기에 그룹을 아직 넣지 않아서, 고르지 않은 것인지 알 수 없음
@@ -711,7 +727,7 @@ export function warnings(model, plan, offer, rules = {}, past = {}) {
         asked.add(p);
       } else if (!at) out.push({ name: n, ask: p, ...inline(p, `${josa(p, "을/를")} 먼저 배워야 하는데 고르지 않았어요.`), text: `${must(p) ? `${josa(n, "은/는")} ${josa(p, "을/를")} 먼저 배워야 하는 과목이에요.` : `「${n}」 전에 보통 ${josa(p, "을/를")} 먼저 배워요.`} 계획에 ${josa(p, "이/가")} 없어요.` });
       else if (order[at] > order[t]) out.push({ name: n, ...inline(p, `먼저 배울 ${josa(p, "이/가")} 더 뒤인 ${TERM_LABEL[at]}에 있어요.`), text: `${josa(n, "이/가")} ${first(p)} 「${p}」보다 앞 학기에 있어요.` });
-      else if (order[at] === order[t]) out.push({ name: n, ...inline(p, `먼저 배울 ${josa(p, "과/와")} 같은 학기예요.`), text: `${josa(n, "과/와")} ${first(p)} ${josa(p, "이/가")} 같은 학기예요.` });
+      else if (order[at] === order[t]) out.push({ name: n, ...inline(p, `먼저 배울 ${josa(p, "과/와")} 같은 학기예요.`), text: `${josa(n, "과/와")} ${first(p)} ${josa(p, "이/가")} 같은 학기예요.${must(p) ? "" : only(p, n, t)}` });
     }
     if (t[0] === "2" && groupOf(rules?.[t], n) === null && !offer.terms(n).includes(t) && !offer.missing.includes(t === "2-1" ? 1 : 2))
       out.push({ name: n, text: `${josa(n, "은/는")} 이 학교 ${TERM_LABEL[t]} 시간표에서 보이지 않았어요.` });
@@ -801,7 +817,7 @@ export function askText(model, { offer, dept, targets = [], plan, rules = {}, te
   }
   if (unsure) about.push("", "학교에서 몇 과목을 고르게 하는지는 아직 다 확인하지 못했어요.");
   const full = withFixed(plan, rules, offer);
-  const lack = targets.flatMap((t) => evaluate(model, t, offer, full, rules).filter((r) => r.state !== "done" && r.state !== "later").map((r) => `- ${t.name}: ${r.label}`));
+  const lack = targets.flatMap((t) => evaluate(model, t, offer, full, rules).filter((r) => r.state !== "done" && r.state !== "later").map((r) => `- ${t.name}: ${r.label}${/^유형/.test(r.level) ? ` (${r.level}로 지원할 때)` : ""}`)); // 서울대 간호대학처럼 지원 유형에 따라 다른 곳
   if (lack.length) about.push("", "[아직 못 채운 대학 권장과목]", ...lack);
   // 고쳐 쓰기 쉽게 질문을 맨 위에 둡니다
   const asks = [];
@@ -937,7 +953,7 @@ export function decodeShare(model, text) {
 
 export function allTargets(ref) {
   return [
-    ...ref.snu.map((u) => ({ kind: "snu", univ: "서울대", id: `서울대:${u.name}`, name: `서울대 ${u.name}`, reqs: u.reqs, depts: u.depts, areas: u.areas, majors: u.majors || [], source: u.source })),
+    ...ref.snu.map((u) => ({ kind: "snu", univ: "서울대", id: `서울대:${u.name}`, name: `서울대 ${u.name}`, reqs: u.reqs, depts: u.depts, areas: u.areas, majors: u.majors || [], source: u.source, note: u.note })),
     ...ref.universities.map((u) => ({ kind: "univ", majors: [], univ: u.univ, areas: u.areas, id: `${u.univ}:${u.major}`, name: `${u.univ} ${u.major}`, depts: u.depts || [u.dept], star: u.star, page: u.page, cells: u.cells, reqs: u.reqs, source: u.source, recheck: u.recheck, unknown: u.unknown, note: u.note })),
   ];
 }

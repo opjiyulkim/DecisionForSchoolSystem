@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from plan_names import key, plans
-from plan_why import IB, IB_NEW, OTHER
+from plan_why import IB, IB_NEW, NOW, OTHER
 from univ_requirements import areas, related, requirements
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -111,9 +111,13 @@ schools.sort(key=lambda s: (s[0], s[1]))
 
 # ---------- 서울대 ----------
 SNU = "서울대 2028학년도 대학 신입학생 입학전형 시행계획(2026.4.) 35~36쪽"
+# 유형 1과 유형 2에 모두 올라 있는 모집단위(간호대학, 식품영양학과, 의류학과)는 어느 유형으로 지원하느냐에 따라 권장과목이 다릅니다. 조건마다 유형을 적습니다
+SNU_KINDS = "지원 유형에 따라 권장과목이 달라요. 유형 1은 제2외국어/한문, 유형 2는 수학과 과학이에요. 유형을 어떻게 나누는지는 입학처에 확인하세요."
 snu, common = {}, {}
 with open(SRC / "snu_2028.csv", encoding="utf-8-sig", newline="") as f:
-    for r in csv.DictReader(f):
+    rows = list(csv.DictReader(f))
+    kinds = {(r["단과대학"], r["모집단위"]): {x["유형"] for x in rows if (x["단과대학"], x["모집단위"]) == (r["단과대학"], r["모집단위"])} for r in rows}
+    for r in rows:
         n = int(r["최소 과목 수"])
         if r["유형"] == "①":
             req = dict(label="제2외국어/한문 1과목 이상", group="제2외국어/한문", min=1)
@@ -128,6 +132,8 @@ with open(SRC / "snu_2028.csv", encoding="utf-8-sig", newline="") as f:
             if "의과대학" == r["단과대학"] and n == 3:
                 req["must"] = ["세포와 물질대사", "생물의 유전"]
         k = (r["단과대학"], r["모집단위"])
+        if req and len(kinds[k]) > 1:
+            req["level"] = f'유형 {"①②③".index(r["유형"]) + 1}'
         (common if k[1] == "(전체)" else snu).setdefault(k, [])
         if req:
             (common if k[1] == "(전체)" else snu)[k].append(req)
@@ -152,6 +158,8 @@ with open(SRC / "snu_majors.csv", encoding="utf-8", newline="") as f:
         u, major = (u, inner) if u else (by_name.get(col) or by_name[f"{col} (그 밖의 모집단위)"], major)
         u.setdefault("majors", []).append([major, *also])
 for u in units:
+    if any("level" in q for q in u["reqs"]):
+        u["note"] = SNU_KINDS
     u["source"] = SNU
 
 # ---------- 대학별 권장과목 ----------
@@ -198,7 +206,7 @@ for code, years in school_plans.items():
         care, new = p.get("w", {}), False
         for t, (seen, others) in zip(("2-1", "2-2"), taught[code]):
             mine = {key(name_of[i]) for g in p["t"].get(t, []) for i in (g if g is p["t"][t][0] else g[1:])}
-            if len(mine) > 4 and len(seen) > 7 and share(mine, seen | others) < 0.5 and share(seen, mine) < 0.5 and "올해 2학년" not in care.get(t, ""):
+            if len(mine) > 4 and len(seen) > 7 and share(mine, seen | others) < 0.5 and share(seen, mine) < 0.5 and f"{NOW} 2학년" not in care.get(t, ""):
                 care[t], new = " ".join(x for x in (care.get(t), OTHER) if x), True
         if any(name_of[i].startswith("IB 지식이론") for t, x in p["t"].items() if t[0] != "1" for i in x[0]):
             care = {t: x.replace(OTHER, "").strip() for t, x in care.items()}

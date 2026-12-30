@@ -93,7 +93,7 @@ def requirements(r):
             out += every([x], "핵심") + [pick(1, FOLLOW[x], "핵심")] if x in FOLLOW else [field(x, "핵심")]
         return out + every(gen, "권장") + [field(x, "권장") for x in etc]
     if u == "부산대":
-        out = [pick(count(r"중 (\d)과목"), math)] if math else []
+        out = [pick(count(r"(?<!진로 선택 )중 (\d)과목"), math)] if math else []  # 과학의 "일반·진로 선택 중 3과목"은 수학의 수가 아닙니다
         return out + ([pick(count(r"진로 선택 중 (\d)과목"), gen + car)] if gen else [])
     return []
 

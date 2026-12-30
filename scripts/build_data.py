@@ -110,6 +110,7 @@ for office, name, code, _, kind, found, addr, s1, s2 in rows:
 schools.sort(key=lambda s: (s[0], s[1]))
 
 # ---------- 서울대 ----------
+SNU = "서울대 2028학년도 대학 신입학생 입학전형 시행계획(2026.4.) 35~36쪽"
 snu, common = {}, {}
 with open(SRC / "snu_2028.csv", encoding="utf-8-sig", newline="") as f:
     for r in csv.DictReader(f):
@@ -138,6 +139,20 @@ for (col, _), reqs in common.items():
     units.append(dict(name=col + (" (그 밖의 모집단위)" if special else ""), reqs=reqs))
 units += [dict(name=f"{c} {u}", reqs=q) for (c, u), q in snu.items()]
 units.sort(key=lambda u: u["name"])
+# 서울대는 권장과목을 인문대학처럼 단과대학으로 묶어 낸 곳이 많습니다. 학과 이름으로도 찾을 수 있게, 거기 속한 모집단위를 붙입니다. [이름, 함께 찾는 이름…]
+by_name = {u["name"]: u for u in units}
+with open(SRC / "snu_majors.csv", encoding="utf-8", newline="") as f:
+    for r in csv.DictReader(f):
+        col, major, also = r["단과대학"], r["모집단위"], [x for x in r["함께 찾는 이름"].split("|") if x]
+        assert not (odd := [x for x in also if not x.endswith("전공") and x not in {d["name"] for d in load("departments.json")}]), f"앱에 없는 학과: {odd}"
+        if f"{col} {major}" in by_name:
+            continue
+        part, _, inner = major.partition(" ")  # 소비자아동학부 소비자학전공
+        u = by_name.get(f"{col} {part}")
+        u, major = (u, inner) if u else (by_name.get(col) or by_name[f"{col} (그 밖의 모집단위)"], major)
+        u.setdefault("majors", []).append([major, *also])
+for u in units:
+    u["source"] = SNU
 
 # ---------- 대학별 권장과목 ----------
 # 검증본(univ_2028.csv)에 있는 대학은 그 자료를 쓰고, 나머지는 안내서 부록(universities.json)을 씁니다.

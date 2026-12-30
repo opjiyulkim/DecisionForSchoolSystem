@@ -88,15 +88,47 @@ export function createModel(ref, schoolData) {
 }
 
 const flat = (s) => s.normalize("NFKC").replace(/[\s·・]/g, "").toLowerCase();
-export const matches = (text, q) => q.trim().split(/\s+/).every((w) => flat(text).includes(flat(w)));
-/** 이름 중간에 걸린 것보다 단어 첫머리가 맞는 것을 먼저. "의과대학"이 "수의과대학"보다 앞에 오게 합니다. */
-export function byWordStart(list, q, nameOf) {
-  const words = q.trim().split(/\s+/).filter(Boolean).map(flat);
-  const late = (x) => {
-    const parts = nameOf(x).split(/[\s·・()]+/).map(flat);
-    return words.filter((w) => !flat(nameOf(x)).startsWith(w) && !parts.some((p) => p.startsWith(w))).length;
+const broad = (s) => flat(s).replace(/학부(?!대)|학전공/g, "학과"); // "기계공학과"라고 쳐도 "기계공학부"가 나오게 합니다. "학부대학"은 그대로 둡니다
+const has = (text, w) => flat(text).includes(flat(w)) || (/.학(과|부|전공)/.test(flat(w)) && broad(text).includes(broad(w)));
+export const matches = (text, q) => q.trim().split(/\s+/).every((w) => has(text, w));
+/** "국문과", "기계과"처럼 줄여 친 학과는, 그대로 찾아서 없을 때만(found) "국문학과", "기계공학과"로 바꿔 찾습니다 */
+export const spell = (q, found) => [q, ...["학과", "공학과"].map((x) => q.replace(/(학?)과(?=\s|$)/g, (m, h) => (h ? m : x)))].find(found) ?? q;
+/** 이름이 찾는 말과 얼마나 다른지. 단어가 꼭 맞으면 0, 첫머리가 맞으면 1, 중간에 걸리면 2씩. "의과대학"이 "수의과대학"보다, "화학부"가 "응용생물화학부"보다 앞에 오게 합니다. */
+function late(name, q) {
+  const parts = name.split(/[\s·・()|]+/).map(broad), whole = broad(name);
+  return q.trim().split(/\s+/).filter(Boolean).map(broad).reduce((n, w) => n + (parts.includes(w) ? 0 : whole.startsWith(w) || parts.some((p) => p.startsWith(w)) ? 1 : 2), 0);
+}
+
+/** 그 학과가 이 모집단위에 해당하는지. 단과대학으로 묶어서 낸 곳은 거기 속한 학과(majors)도 봅니다 */
+export const serves = (t, name) => t.depts.includes(name) || t.majors.some((m) => m.includes(name));
+const inside = (t, test) => { const list = t.majors.filter((m) => m.some(test)).map((m) => m[0]); return list.length ? `${list.slice(0, 3).join(", ")}${list.length > 3 ? " 등" : ""} 포함` : ""; };
+export const partOf = (t, name) => inside(t, (n) => n === name);
+
+/** 대학과 학과 이름으로 모집단위를 찾아, 왜 나왔는지(why)와 함께 잘 맞는 순서로 돌려줍니다.
+ *  서울대 인문대학처럼 묶어서 낸 곳은 거기 속한 학과 이름으로도 찾습니다. 계열이나 대학 전체로 낸 곳은 어떤 학과가 있는지 자료가 없어, 대학 이름을 함께 쳤는데 맞는 모집단위가 없을 때만 보여 줍니다 */
+export function findTargets(all, query, departments) {
+  const run = (q) => {
+    const list = [], words = q.trim().split(/\s+/), full = (t, n) => `${t.name}|${t.univ} ${n}`; // "서울대국어국문학과"처럼 붙여 쳐도 찾게 대학 이름을 바로 앞에도 둡니다
+    /** 모집단위 이름에 names를 하나씩 붙여 보고, 찾는 말과 맞으면 담습니다 */
+    const add = (t, names, why) => {
+      const hits = names.filter((n) => matches(full(t, n), q));
+      if (hits.length) list.push({ t, why: why(hits), late: Math.min(...hits.map((n) => late(full(t, n), q))) });
+      return hits.length > 0;
+    };
+    for (const t of all) {
+      const name = full(t, t.name.split(" ").slice(2).join(" ")); // 서울대 공과대학 기계공학부 → 서울대 기계공학부
+      if (matches(name, q)) list.push({ t, why: "", late: late(name, q) });
+      else add(t, t.majors.flat(), (hits) => inside(t, (n) => hits.includes(n))) || add(t, t.depts, ([n]) => `${n} 관련`);
+    }
+    const found = new Set(list.map((x) => x.t.univ));
+    for (const t of all) {
+      if (!t.areas?.length || t.majors.length || found.has(t.univ) || !words.some((w) => has(t.univ, w))) continue;
+      const whole = t.areas.includes("전체");
+      add(t, departments.filter((d) => whole || t.areas.includes(d.area)).map((d) => d.name), () => (whole ? "모집단위를 나누지 않고 낸 곳" : "계열이나 단과대학으로 묶어 낸 곳"));
+    }
+    return list.sort((a, b) => a.late - b.late);
   };
-  return [...list].sort((a, b) => late(a) - late(b));
+  return run(spell(query, (q) => run(q).length));
 }
 
 // ---------- 어느 학교에서 여는 과목인지 ----------
@@ -621,7 +653,7 @@ export function candidates(model, recs, offer, next, rules = {}, past = {}) {
 
 /** 학과를 바꿀 때 전에 고른 대학을 정리합니다. 같은 대학에 맞는 모집단위가 있으면 바꾸고, 없으면 뺍니다. */
 export const fits = (target, dept) =>
-  !dept || !!target.depts?.includes(dept.name) || !!target.areas?.includes(dept.area) || !!target.areas?.includes("전체");
+  !dept || serves(target, dept.name) || !!target.areas?.includes(dept.area) || !!target.areas?.includes("전체");
 export function moveTargets(all, ids, dept) {
   const out = [], swapped = [], dropped = [];
   for (const id of ids) {
@@ -629,7 +661,7 @@ export function moveTargets(all, ids, dept) {
     if (!t) continue;
     if (fits(t, dept)) { out.push(id); continue; }
     const same = all.filter((x) => x.univ === t.univ);
-    const to = same.find((x) => x.depts?.includes(dept.name)) || same.find((x) => fits(x, dept));
+    const to = same.find((x) => serves(x, dept.name)) || same.find((x) => fits(x, dept));
     if (to && !out.includes(to.id) && !ids.includes(to.id)) { out.push(to.id); swapped.push([t.name, to.name]); } else dropped.push(t.name);
   }
   return { ids: out, swapped, dropped };
@@ -905,7 +937,7 @@ export function decodeShare(model, text) {
 
 export function allTargets(ref) {
   return [
-    ...ref.snu.map((u) => ({ kind: "snu", univ: "서울대", id: `서울대:${u.name}`, name: `서울대 ${u.name}`, reqs: u.reqs, depts: u.depts, areas: u.areas })),
-    ...ref.universities.map((u) => ({ kind: "univ", univ: u.univ, areas: u.areas, id: `${u.univ}:${u.major}`, name: `${u.univ} ${u.major}`, depts: u.depts || [u.dept], star: u.star, page: u.page, cells: u.cells, reqs: u.reqs, source: u.source, recheck: u.recheck, unknown: u.unknown, note: u.note })),
+    ...ref.snu.map((u) => ({ kind: "snu", univ: "서울대", id: `서울대:${u.name}`, name: `서울대 ${u.name}`, reqs: u.reqs, depts: u.depts, areas: u.areas, majors: u.majors || [], source: u.source })),
+    ...ref.universities.map((u) => ({ kind: "univ", majors: [], univ: u.univ, areas: u.areas, id: `${u.univ}:${u.major}`, name: `${u.univ} ${u.major}`, depts: u.depts || [u.dept], star: u.star, page: u.page, cells: u.cells, reqs: u.reqs, source: u.source, recheck: u.recheck, unknown: u.unknown, note: u.note })),
   ];
 }

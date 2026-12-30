@@ -184,8 +184,8 @@ function combos() {
     chosen: () => offer?.name,
   });
   combo("#c-dept", {
-    search: (q) => {
-      const out = [];
+    search: (text) => {
+      const out = [], q = E.spell(text, (x) => model.ref.departments.some((d) => matches(d.name, x)));
       for (const a of ["인문", "사회", "자연", "공학", "의약", "교육", "예체능"]) {
         const d = model.ref.departments.filter((x) => x.area === a && (matches(x.name, q) || (q.trim() && a === q.trim())));
         if (d.length) out.push({ head: `${a} 계열` }, ...d.map((x) => ({ text: x.name, d: x })));
@@ -199,15 +199,14 @@ function combos() {
   combo("#c-target", {
     search: (q) => {
       if (st.targets.length >= 3) return [{ none: "3곳까지 견줄 수 있어요. 고른 대학을 하나 빼고 추가하세요." }];
-      const rest = targets.filter((t) => !st.targets.includes(t.id) && matches(t.name, q));
-      const pick = (list) => E.byWordStart(list, q, (t) => t.name);
-      const near = rest.filter((t) => st.dept && t.depts?.includes(st.dept)), other = rest.filter((t) => !near.includes(t));
-      const li = (t) => ({ text: t.name, t });
-      const snu = other.filter((t) => t.kind === "snu"), un = other.filter((t) => t.kind !== "snu");
+      const rest = E.findTargets(targets, q, model.ref.departments).filter(({ t }) => !st.targets.includes(t.id));
+      const near = rest.filter(({ t }) => st.dept && E.serves(t, st.dept)), other = rest.filter((x) => !near.includes(x));
+      const li = ({ t, why }) => ({ text: t.name, sub: why || E.partOf(t, st.dept), t });
+      const snu = other.filter(({ t }) => t.kind === "snu"), un = other.filter(({ t }) => t.kind !== "snu");
       const out = [];
-      if (near.length) out.push({ head: `${st.dept} 권장과목을 낸 대학` }, ...pick(near).map(li));
-      if (snu.length) out.push({ head: "서울대 모집단위" }, ...pick(snu).map(li));
-      if (un.length) out.push({ head: "다른 대학의 대표 모집단위" }, ...pick(un).map(li));
+      if (near.length) out.push({ head: `${st.dept} 권장과목을 낸 대학` }, ...near.map(li));
+      if (snu.length) out.push({ head: "서울대 모집단위" }, ...snu.map(li));
+      if (un.length) out.push({ head: "다른 대학의 대표 모집단위" }, ...un.map(li));
       return out.length ? out : [{ none: "이 대학·학과의 권장과목 자료가 없어요. 대학 입학처에서 확인해 주세요." }];
     },
     pick: (x, input) => { input.value = ""; st.targets.push(x.t.id); notice = null; sync(); },
@@ -518,9 +517,9 @@ function compare() {
       }
       return `<li><div class="row"><b>${r.level ? `<small class="lv">${esc(r.level)}</small> ` : ""}${esc(r.label)}</b><span class="st ${r.state}">${r.state === "check" && full3 ? "부족, 학교에 확인" : LABEL[r.state]}</span></div>${msg ? `<p>${esc(msg)}</p>` : ""}</li>`;
     }).join("");
-    const foot = t.kind !== "univ" ? "" : t.source
+    const foot = (t.majors.length ? `<p>적용되는 모집단위: ${esc(t.majors.map((m) => m[0]).join(", "))}</p>` : "") + (t.source
       ? `<p>${t.note ? `${esc(t.note)} ` : ""}${t.recheck && !t.unknown ? "입학처의 최신 안내를 다시 확인하세요. " : ""}근거: ${esc(t.source)}</p>`
-      : `<p>${t.star ? "이 대학은 일반 선택을 먼저 듣고 진로·적성에 맞춰 이수하도록 권장해요. " : ""}안내서의 요약표라서 "이 중 몇 과목" 같은 조건은 빠져 있을 수 있어요. 입학처에서 확인하세요. 선택 과목 안내서 ${esc(t.page)}쪽</p>`;
+      : `<p>${t.star ? "이 대학은 일반 선택을 먼저 듣고 진로·적성에 맞춰 이수하도록 권장해요. " : ""}안내서의 요약표라서 "이 중 몇 과목" 같은 조건은 빠져 있을 수 있어요. 입학처에서 확인하세요. 선택 과목 안내서 ${esc(t.page)}쪽</p>`);
     const none = t.unknown ? "2028학년도 입학전형 시행계획에 권장과목이 적혀 있지 않아요. 대학이 따로 안내할 수도 있으니 입학처에서 확인하세요." : "따로 정한 권장과목이 없어요. 진로와 적성에 맞게 고르면 돼요.";
     return `<article class="target"><h3>${esc(t.name)}</h3>${rows.length ? `<ul class="req">${list}</ul>` : `<p>${none}</p>`}${foot}</article>`;
   }).join("");
@@ -978,7 +977,7 @@ function notes() {
     <li>학과별 관련 과목: 서울특별시교육청교육연구정보원 「2026학년도 입학생을 위한 2022 개정 교육과정 선택 과목 안내서」</li>
     <li>과목 순서: 실선은 <a href="https://www.jbecredit.kr/development/list/276" target="_blank" rel="noopener">전북특별자치도교육청 「고등학교 과목 선택 안내서」</a>의 과목 위계와 <a href="https://home.pen.go.kr/hscredit/cm/cntnts/cntntsView.do?cntntsId=3729&amp;mi=17411" target="_blank" rel="noopener">부산광역시교육청 선이수 과목 정보</a>, 점선은 전국 학교 편제표에서 먼저 여는 학교가 많은 순서</li>
     <li>고급 물리학 같은 과학 계열 고급 과목: 교육부 고시 제2022-33호 별책 20 「과학 계열 선택 과목 교육과정」</li>
-    <li>서울대 권장과목: 서울대학교 2028학년도 대학 신입학생 입학전형 안내</li></ul></details>
+    <li>서울대 권장과목과 단과대학별 모집단위: 서울대학교 「2028학년도 대학 신입학생 입학전형 시행계획」(2026년 4월)</li></ul></details>
     <p>입력한 내용은 이 기기와 주소창에만 남고 서버로 보내지 않아요. 챗봇에 직접 붙여넣은 글만 챗봇 서버로 보내져요.</p>`;
 }
 

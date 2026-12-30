@@ -330,7 +330,7 @@ test("고급 과목은 자동으로 담지 않고 후보로만 보여 준다", (
 });
 
 test("대학 검색은 단어 첫머리가 맞는 모집단위를 먼저 보여 준다", () => {
-  const first = (q) => E.byWordStart(T.filter((t) => E.matches(t.name, q)), q, (t) => t.name)[0].name;
+  const first = (q) => E.findTargets(T, q, ref.departments)[0].t.name;
   assert.equal(first("서울대 의과대학"), "서울대 의과대학");
   assert.equal(first("서울대 화학부"), "서울대 자연과학대학 화학부");
   assert.equal(first("경희대 의예"), "경희대 의예과");
@@ -885,4 +885,30 @@ test("추천대로 담기: 앞 과목이 한 자리를 다투는 동점 과목�
     for (const d of ref.departments.filter((_, i) => i % 9 === 0)) { const recs = E.recommend(m, { offer, dept: d, rules }), put = (list) => set(E.autoFill(m, list, offer, empty(), rules)); count++; if (put(recs) !== put(turn(recs))) odd.push(`${school.get(code)[0]} ${d.name}`); }
   });
   assert.ok(count > 800 && odd.length * 200 < count, `${odd.length}/${count} ${odd}`);
+});
+
+test("학과 이름을 치면 그 학과가 속한 단과대학도 나온다", () => {
+  const find = (q) => E.findTargets(T, q, ref.departments).map((x) => x.t.name + (x.why ? ` (${x.why})` : "")), snu = (q) => find(q).filter((n) => n.startsWith("서울대 "));
+  for (const q of ["국어국문학과", "서울대 국어국문학과", "국문과", "서울대국어국문학과"]) assert.equal(snu(q)[0], "서울대 인문대학 (국어국문학과 포함)", q);
+  assert.deepEqual([snu("국사학과"), snu("수학과"), snu("서울대 컴퓨터공학과"), snu("심리학과")], [["서울대 인문대학 (역사학부 포함)"], ["서울대 자연과학대학 (그 밖의 모집단위) (수리과학부 포함)"], ["서울대 공과대학 (그 밖의 모집단위) (컴퓨터공학부 포함)"], ["서울대 사회과학대학 (심리학과 포함)"]]);
+  // 이름이 학부나 대학이어도 학과 이름으로 찾는다
+  assert.deepEqual(snu("서울대기계공학과"), ["서울대 공과대학 기계공학부"]);
+  assert.deepEqual([snu("기계공학과"), snu("서울대 간호학과"), find("화학과")[0], find("의과대학")[0], find("학부대")], [["서울대 공과대학 기계공학부"], ["서울대 간호대학 (간호학과 관련)"], "서울대 자연과학대학 화학부", "서울대 의과대학", ["서울대 학부대학"]]);
+  // 시행계획에 있는 모집단위는 모두 이름으로 찾을 수 있다 (자료: data/snu_majors.csv)
+  const rows = readFileSync(new URL("../data/snu_majors.csv", import.meta.url), "utf8").trim().split("\n").slice(1).map((l) => l.split(","));
+  assert.equal(rows.length, 92);
+  for (const [college, major] of rows) for (const q of [major, `서울대 ${major}`]) assert.ok(snu(q).some((n) => n.startsWith(`서울대 ${college}`)), `${college} ${major}: ${snu(q)}`);
+  // 계열이나 대학 전체로 낸 곳은 대학 이름을 함께 쳤고 맞는 모집단위가 없을 때만 나온다
+  assert.deepEqual([find("연세대 국어국문학과"), find("KAIST 기계공학과"), find("건국대 경영학과"), find("서울대 법학과")], [["연세대 인문·사회계열 전체 (계열이나 단과대학으로 묶어 낸 곳)"], ["KAIST 전체 모집단위 (모집단위를 나누지 않고 낸 곳)"], ["건국대 경영대학 (경영학과 관련)"], []]);
+  assert.ok(!find("국어국문학과").some((n) => /전체|KAIST/.test(n)));
+  assert.equal(find("").length, T.length);
+});
+
+test("희망 학과가 속한 단과대학을 그 학과의 모집단위로 본다", () => {
+  const at = (id, d) => E.serves(target(id), d), move = (from, d) => E.moveTargets(T, [from], dept(d)).ids;
+  assert.ok(at("서울대:인문대학", "국어국문학과") && at("서울대:인문대학", "사학과") && !at("서울대:인문대학", "심리학과"));
+  assert.equal(E.partOf(target("서울대:인문대학"), "국어국문학과"), "국어국문학과 포함");
+  // 앱은 인류학과를 인문 계열로 보지만 서울대에서는 사회과학대학이다
+  assert.ok(E.fits(target("서울대:사회과학대학"), dept("인류학과")));
+  assert.deepEqual([move("서울대:경영대학", "인류학과"), move("서울대:경영대학", "아동학과"), move("서울대:경영대학", "국어국문학과")], [["서울대:사회과학대학"], ["서울대:생활과학대학 소비자아동학부"], ["서울대:인문대학"]]);
 });

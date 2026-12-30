@@ -56,6 +56,12 @@ def moved(kind, names):
     return f"{who} 모두 듣는 과목인데 고르는 묶음에도 적혀 있어서, 묶음에서는 뺐어요." if kind == "fix" else f"{who} 두 묶음에 모두 적혀 있어요. 여기서는 {'뒤' if kind == 'back' else '앞'} 묶음에만 넣었으니, 다른 묶음에서 고르려면 옮겨 주세요."
 
 
+def doubled(names):
+    """한 묶음에 같은 과목이 두 번 적힌 원본"""
+    who = those(names)
+    return f"원본의 한 묶음에 「{who}」{last(who, '이', '가')} 두 번 적혀 있어요. 다른 과목을 잘못 적은 것일 수 있으니 학교에 확인해 보세요."
+
+
 def joined(one, two):
     """과목이 거의 같은 두 묶음을 합쳐 넣었다는 말"""
     who, n = those(max(one[1], two[1], key=len)), one[0] + two[0]

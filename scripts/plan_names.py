@@ -6,7 +6,7 @@ import csv, re, unicodedata
 from collections import Counter, defaultdict
 from itertools import combinations
 
-from plan_why import joined, moved, why
+from plan_why import doubled, joined, moved, why
 
 DOTS = r"[\s·・ㆍᆞ‧∙•․･⋅˙ž.,'’`\"“”]"
 # 이름 앞뒤에 붙은 묶음 이름과 설명: "과학-진로] 전자기와 양자", "고시외_과학 교양", "가) 도시의 미래 탐구", "프로그래밍(전문)", "관광 중국어 (택5)"
@@ -140,6 +140,8 @@ def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
             yield [m[1], m[2]] if m and names.same(m[1]) and names.same(m[2]) else [p for p in re.split(r"[↔/／]", n) if p.strip()]
 
     groups = lambda text: [(int(n), re.split(r"[|↔]", l)) for n, l in (g.split(":", 1) for g in text.split(";") if g)]
+    # 한 묶음에 두 번 적힌 과목. "음악↔미술"처럼 번갈아 듣는 짝은 두 학기에 나눠 적은 것이라 뺍니다
+    doubles = lambda text: [x for g in text.split(";") if g for x, c in Counter(re.split(r"[|]", g.split(":", 1)[1])).items() if c > 1 and "↔" not in x]
     tables = defaultdict(dict)
     many = set()  # 학과나 과정마다 표가 따로 있는 학교. 보통과(일반계) 표만 들어 있습니다
     said = {}
@@ -151,7 +153,7 @@ def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
         if mixed:
             many.add(code)
         fix, pick = fix.replace("<->", "↔"), pick.replace("<->", "↔")
-        tables[code, year, source][sem] = (list(fixed(fix)), groups(pick), care, lost_)
+        tables[code, year, source][sem] = (list(fixed(fix)), groups(pick), care, lost_, doubles(pick))
         for x in [*tables[code, year, source][sem][0], *(g for _, g in tables[code, year, source][sem][1])]:
             names.learn(x)
     names.ready()
@@ -214,7 +216,8 @@ def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
                     counts["원본의 문제" if table[sem][3] else "앱에 그대로 담을 수 없음"] += 1
                 elif not bad:
                     terms[sem] = [fix, *([n, *g] for n, g in picks)]
-                    said_too = [table[sem][2], *together, again and moved("fix", again), both and moved("group", both), back and moved("back", back)]
+                    same = [x for y in table[sem][4] for x in read([y])]
+                    said_too = [table[sem][2], same and doubled(same), *together, again and moved("fix", again), both and moved("group", both), back and moved("back", back)]
                     if grade != "1" and any(said_too):
                         care[sem] = " ".join(x for x in said_too if x)
         extra = dict(**({"x": gap} if gap else {}), **({"w": care} if care else {}))

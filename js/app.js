@@ -96,6 +96,7 @@ function setDept(name) {
   if (st.dept !== name) {
     st.plan = E.dropAuto(st.plan, st.auto);
     st.auto = [];
+    dropParked(); // 꺼 둔 학기에 남은 추천도 이전 학과의 것입니다
     if (name && lastDept && name !== lastDept) {
       const moved = E.moveTargets(targets, st.targets, model.ref.departments.find((d) => d.name === name));
       st.targets = moved.ids;
@@ -383,13 +384,13 @@ function draftOf(t) {
 }
 
 function loadPlan(year) {
-  const years = plans[st.school];
+  const years = plans[st.school], had = st.auto.length;
   for (const [t, k] of Object.entries(st.parked)) k.rule = E.usePlan(model, years, year, { [t]: k.rule }, st.year)[t]; // 꺼 둔 학기에도 다른 해의 그룹을 남기지 않습니다
   st.rules = E.usePlan(model, years, year, st.rules, st.year);
   st.year = year;
   for (const t of st.off) if (st.rules[t]) wake(t);
   notice = { got: true };
-  applyRules();
+  applyRules(had);
 }
 
 function board(recs) {
@@ -449,8 +450,8 @@ function board(recs) {
     // 직접 만든 3학년 그룹에 2학년 과목이 섞여 있으면, 편제표를 잘못 옮긴 것일 때가 많습니다
     const twice = g3 && !given ? Object.keys(rule.set).filter((n) => offer.has(n) && !past.has(n)).sort(byGroup) : [];
     const state3 = g3 ? `<p class="must">${given ? "학교 계획이에요. 실제로 열리는 과목은 바뀔 수 있어요." : GRADE3}</p>` : "";
-    const total = rule.n.reduce((a, b) => a + b, 0), done = use.reduce((a, [b]) => a + b, 0);
-    return `<div class="term${total && done === total ? " full" : ""}"><header><h3>${name}</h3><span>${total}과목 중 ${done}과목 담음</span><button type="button" class="link" data-rule="${t}" data-f="rule|${t}" aria-label="${name} 선택 그룹 고치기">그룹 고치기</button></header>${gap}${state3}${must}${groups}
+    const total = rule.n.reduce((a, b) => a + b, 0), done = use.reduce((a, [b, n]) => a + Math.min(b, n), 0), full = total && use.every(([b, n]) => b === n);
+    return `<div class="term${full ? " full" : ""}"><header><h3>${name}</h3><span>${total}과목 중 ${done}과목 담음</span><button type="button" class="link" data-rule="${t}" data-f="rule|${t}" aria-label="${name} 선택 그룹 고치기">그룹 고치기</button></header>${gap}${state3}${must}${groups}
       ${lost.length ? `<section class="grp"><h4><span>그룹에 없는데 담은 과목</span></h4><ul class="subs">${lost.map((n) => row(n, t, why.get(n))).join("")}</ul></section>` : ""}
       ${twice.length ? `<p class="must">2학년 시간표에 있는 과목이 들어 있어요: ${links(twice.slice(0, 5))}${twice.length > 5 ? ` 외 ${twice.length - 5}과목` : ""}. 3학년 편제표에도 있는지 확인하고, 없으면 "그룹 고치기"에서 빼 주세요.</p>` : ""}
       ${unseen.length ? `<p class="must">${model.year}학년도 2학년 시간표에 보이지 않은 과목: ${links(unseen.slice(0, 5))}${unseen.length > 5 ? ` 외 ${unseen.length - 5}과목` : ""}</p>` : ""}
@@ -505,7 +506,8 @@ function compare() {
       }
       else {
         const have = r.got.length ? `지금 담은 과목: ${r.got.join(", ")}. ` : "", can = r.open.filter((n) => !r.got.includes(n));
-        const miss = (r.min >= r.items.length ? r.items : r.must).filter((n) => !r.got.includes(n) && !can.includes(n));
+        const miss = (r.min >= r.items.length ? r.items : r.must).filter((n) => !r.got.includes(n) && !can.includes(n) && !r.stray.includes(n));
+        const stray = r.stray.length ? `담은 ${r.stray.join(", ")}${E.josa(r.stray.at(-1), "은/는").slice(-1)} 그 학기의 선택 그룹에 없어서 채운 것으로 세지 않았어요. ${r.state === "check" ? "열리는지 학교에 확인하세요. " : ""}` : "";
         // 처음 들을 수 있는 학년으로 나눠 적습니다. 3학년은 직접 넣거나 편제표에서 가져온 그룹에 있는 과목입니다
         const when = !can.length ? "" : many ? ["1", "2", "3"].map((y) => [y, can.filter((n) => at(n)[0][0] === y)]).filter((x) => x[1].length).map(([y, list]) => `${y}학년에 ${y === "3" ? "열릴 계획인" : "열리는"} 과목: ${list.join(", ")}. `).join("")
           : `${at(can[0]).map((x) => E.TERM_LABEL[x]).join("·")}에 ${at(can[0])[0][0] === "3" ? "열릴 계획이에요" : "열려요"}. `;
@@ -513,7 +515,7 @@ function compare() {
         const rest = r.state !== "check" ? "" : r.tight ? `같은 그룹에서 골라야 해서 함께 들을 수 있는 과목은 ${r.together}개뿐이에요. ${r.lack}과목이 더 필요하니 학교에 물어보세요.` : miss.length ? [miss.filter((n) => offer.has(n)), miss.filter((n) => !offer.has(n))].map((list, i) => list.length && `${many ? `${list.join(", ")}${E.josa(list.at(-1), "은/는").slice(-1)} ` : ""}${i ? ask : "시간표에는 있지만 선택 그룹에 없어요. 학교에 확인하세요."}`).filter(Boolean).join(" ")
           : `${r.fixed ? `${r.lack}과목이 더 필요해요. ` : ""}${full3 ? "우리 학교 그룹에 더 없어서" : "2학년 시간표에 없어서 3학년에 열리는지"} 학교에 확인해야 해요.`;
         const over = r.over && !r.tight ? "그룹에서 정한 수보다 많이 담아서 다 들을 수는 없어요. 넘친 과목을 빼고 다시 확인하세요. " : "";
-        msg = `${many ? have : ""}${over}${when}${rest}`.trim();
+        msg = `${many ? have : ""}${over}${stray}${when}${rest && stray && !many && !miss.length ? "" : rest}`.trim();
       }
       return `<li><div class="row"><b>${r.level ? `<small class="lv">${esc(r.level)}</small> ` : ""}${esc(r.label)}</b><span class="st ${r.state}">${r.state === "check" && full3 ? "부족, 학교에 확인" : LABEL[r.state]}</span></div>${msg ? `<p>${esc(msg)}</p>` : ""}</li>`;
     }).join("");
@@ -771,10 +773,15 @@ function saveRule() {
   applyRules();
 }
 
-function applyRules() {
+/** had: 켜 둔 학기에 추천으로 담은 과목이 있었는지. 있었으면 바뀐 그룹에 맞춰 다시 담고, 없었으면 새로 담지 않습니다 */
+function applyRules(had = st.auto.length) {
   delete st.example;
   st.plan = E.dropAuto(st.plan, E.TERMS.flatMap((x) => E.fixedIn(st.rules, x)));
-  if (st.auto.length) { settle(); fill(); }
+  if (had) { settle(); fill(); }
+  else { // 다시 켜진 학기에 남아 있던 추천은 새 그룹에 있는 것만 둡니다
+    st.plan = E.dropAuto(st.plan, st.auto.filter((n) => E.TERMS.some((t) => st.rules[t] && st.plan[t].includes(n) && E.groupOf(st.rules[t], n) === null)));
+    st.auto = st.auto.filter((n) => E.planned(st.plan).has(n));
+  }
   $("#detail").close();
   keepRules();
   sync();
@@ -855,13 +862,14 @@ function importRules() {
     opened.clear();
     $("#q-school").value = school[0];
   }
+  const had = st.auto.length;
   st.rules = rules;
   delete st.year; // 친구가 준 그룹이라 어느 해 편제표인지 새로 알아봅니다
   for (const t of st.off) if (rules[t]) wake(t);
   offer = E.schoolOffer(model, school, st.off);
   incoming = null;
   notice = { got: true, third, lost };
-  applyRules();
+  applyRules(had);
 }
 
 // 끌어서 옮기기: 마우스는 바로, 손가락은 길게 눌렀을 때 시작합니다. (짧게 밀면 화면이 스크롤됩니다)
@@ -927,6 +935,11 @@ document.addEventListener("touchmove", (e) => { if (drag?.ghost) e.preventDefaul
 document.addEventListener("contextmenu", (e) => { if (e.target.closest?.("[data-chip]") && (drag?.touch || drag?.ghost)) e.preventDefault(); });
 
 /** 꺼 둔 학기를 켜고, 그때 담아 둔 과목을 되살립니다 */
+/** 꺼 둔 학기에 남아 있는 추천 과목을 지웁니다. 직접 고른 과목은 그대로 두어 다시 켜면 되살립니다 */
+function dropParked() {
+  for (const k of Object.values(st.parked)) { k.plan = (k.plan || []).filter((n) => !k.auto?.includes(n)); k.auto = []; }
+}
+
 function wake(t) {
   const back = st.parked[t], had = E.planned(st.plan);
   st.plan[t] = (back?.plan || []).filter((n) => !had.has(n));
@@ -935,8 +948,9 @@ function wake(t) {
   st.off = st.off.filter((x) => x !== t);
 }
 
-/** 학기를 끄면 그 학기의 그룹과 과목을 치워 두고, 다시 켜면 되살립니다. */
+/** 학기를 끄면 그 학기의 그룹과 과목을 치워 두고, 다시 켜면 되살립니다. 켜 둔 학기에 추천으로 담은 과목이 없으면 다른 학기를 새로 채우지 않습니다 */
 function setTerm(t, on) {
+  let had = st.auto.length;
   if (on) {
     if (st.parked[t]?.rule) st.rules[t] = st.parked[t].rule;
     wake(t);
@@ -947,8 +961,9 @@ function setTerm(t, on) {
     st.plan[t] = [];
     st.auto = st.auto.filter((n) => !auto.includes(n));
     st.off = E.TERMS.filter((x) => x === t || st.off.includes(x));
+    had = st.auto.length;
   }
-  if (st.auto.length) fill();
+  if (had) fill();
   if (!st.example) keepRules();
   sync();
 }
@@ -1074,7 +1089,7 @@ document.addEventListener("click", async (e) => {
   else if ("saverule" in d) saveRule();
   else if ("norule" in d) { delete st.rules[draft.t]; applyRules(); }
   else if ("dropown" in d) { st.plan = E.dropAuto(st.plan, notice.mine); notice = null; sync(); }
-  else if ("clear" in d) { st.plan = emptyPlan(); st.auto = []; sync(); }
+  else if ("clear" in d) { st.plan = emptyPlan(); st.auto = []; dropParked(); sync(); }
   else if ("print" in d) print();
   else if ("tab" in d) { tab = d.tab; render(); }
   else if ("untarget" in d) { st.targets = st.targets.filter((x) => x !== d.untarget); notice = null; sync(); }

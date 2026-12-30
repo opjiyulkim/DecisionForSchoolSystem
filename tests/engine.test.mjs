@@ -720,6 +720,23 @@ test("인천 편제표를 원본과 같은 그룹으로 읽고, 전주 학교의
   assert.deepEqual(["경기", "인천", "전북"].map((x) => count(x) >= { 경기: 380, 인천: 80, 전북: 85 }[x]), [true, true, true]);
 });
 
+test("한 묶음에 같은 과목이 두 번 적힌 원본은 알려 주고, 어느 과목의 오타인지 알 수 있을 때만 바로잡는다", () => {
+  const at = (code, year) => E.planRules(m, plans[code][year]), c = (q) => offerOf(q).code;
+  // 경기창조고 원본: 2학년 1학기 택3 "물리학, 화학, 생명과학, 화학". 2026학년도 2학년 시간표에는 지구과학이 있다
+  for (const year of ["2026", "2027"]) {
+    const { rules, care } = at(c("경기창조고"), year), set = rules["2-1"].set;
+    assert.ok(typeof set["지구과학"] === "number" && set["지구과학"] === set["화학"], year);
+    assert.match(care["2-1"], /「화학」이 두 번 적혀 있고 「지구과학」이 없어요/);
+  }
+  assert.ok(offerOf("경기창조고").open("지구과학").includes("2-1"));
+  // 어느 과목의 오타인지 알 수 없으면 고치지 않고 알린다
+  const told = [[c("덕계고"), "2026", "3-2", "생명과학 실험"], [c("백암고"), "2026", "3-2", "금융과 경제생활"], [c("성포고"), "2027", "3-1", "일본 문화"], [c("태성고"), "2026", "3-1", "국제 관계의 이해"], [c("호원고"), "2026", "2-1", "세계사"], ["9010464", "2026", "3-2", "기후변화와 환경생태"]];
+  for (const [code, year, t, n] of told) assert.ok(at(code, year).care[t].includes(`원본의 한 묶음에 「${n}」`), `${code} ${n}`);
+  // 경남의 "음악↔미술"처럼 두 학기에 번갈아 듣는 과목은 오타가 아니다
+  const all = Object.values(plans).flatMap((y) => Object.values(y)).flatMap((p) => Object.values(p.w || {})).filter((x) => /원본(에는 이|의 한) 묶음에 「[^」]+」[이가] 두 번/.test(x));
+  assert.equal(all.length, told.length + 2);
+});
+
 test("비워 둔 학기에는 원본을 보고 확인한 까닭이 있고, 표에 적힌 대로의 초안을 함께 둔다", () => {
   const at = (q, year) => E.planRules(m, plans[offerOf(q).code][year]), sum = "표에 적힌 대로 더하면";
   // 배곧고 원본(PDF): 스포츠 문화(1), 택4 21과목(3학점), 택1(2), 택1(2) → 17학점. 고르는 수가 적게 적혔다
@@ -855,7 +872,7 @@ test("서울대에서 지원 유형에 따라 권장과목이 다른 곳은 조�
 test("화면 문구와 자료에 해가 바뀌면 틀리는 말(올해, 내년)이 없다", () => {
   for (const n of ["plans.json", "reference.json", "schools.json"]) assert.ok(!/올해|내년|작년|지난해/.test(JSON.stringify(load(n))), n);
   for (const f of ["../js/app.js", "../js/engine.js", "../index.html"]) {
-    const shown = readFileSync(new URL(f, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((x) => x.replace(/(^|\s)\/\/ .*$/, ""));
+    const shown = readFileSync(new URL(f, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").split(/\r?\n/).map((x) => x.replace(/(^|\s)\/\/ .*$/, ""));
     assert.deepEqual(shown.filter((x) => /올해|내년|작년|지난해/.test(x)), [], f);
   }
 });
@@ -913,6 +930,45 @@ test("추천대로 담기: 직접 고른 과목의 학기를 바꾸지 않는다
   assert.deepEqual(E.autoFill(m, recs(rules), offer, mine, rules), mine);
   const later = { ...rules, "3-1": one("역학과 에너지", "음악") };
   assert.deepEqual(E.autoFill(m, recs(later), offer, mine, later), { ...mine, "3-1": ["역학과 에너지"] });
+});
+
+test("그룹을 넣은 학기에 담았어도 어느 그룹에도 없는 과목은 대학 조건을 채운 것으로 세지 않는다", () => {
+  // 시간표에는 있지만 우리 학년 편제표에는 없는 과목. 담을 수는 있지만 열리는지는 학교에 물어봐야 한다
+  const offer = unknown("화명고"), rules = { "2-1": { n: [2], set: { 물리학: 0, 화학: 0, 생명과학: 0 } }, "2-2": one("역학과 에너지", "음악"), "3-1": one("전자기와 양자", "음악"), "3-2": one("논술", "보건") };
+  const see = (items, picks, more = {}, min = items.length) => { const [r] = E.evaluate(m, { reqs: [{ label: "", items, min }] }, offer, E.withFixed({ ...empty(), ...picks }, { ...rules, ...more }, offer), { ...rules, ...more }); return [r.state, r.got, r.stray]; };
+  assert.deepEqual(see(["지구과학"], {}), ["check", [], []]);
+  assert.deepEqual(see(["지구과학"], { "2-1": ["지구과학"] }), ["check", [], ["지구과학"]]);
+  assert.deepEqual(see(["지구과학", "물리학"], { "2-1": ["지구과학", "물리학"] }, {}, 1), ["done", ["물리학"], ["지구과학"]]); // 그룹에 있는 과목으로 채웠으면 채운 것이다
+  assert.deepEqual(see(["미적분Ⅱ"], { "3-1": ["미적분Ⅱ"] }), ["check", [], ["미적분Ⅱ"]]);
+  // 그룹에 넣거나, 그룹이 없는 학기에 담거나, 1학년에 배웠으면 센다
+  assert.deepEqual(see(["지구과학"], { "2-1": ["지구과학"] }, { "2-1": { n: [2], set: { 물리학: 0, 화학: 0, 지구과학: 0 } } }), ["done", ["지구과학"], []]);
+  assert.deepEqual(see(["지구과학"], { "2-1": ["지구과학"] }, { "2-1": undefined }), ["done", ["지구과학"], []]);
+  assert.deepEqual(see(["지구과학"], { "2-1": ["지구과학"] }, { 1: fixed("지구과학") }), ["done", ["지구과학"], []]);
+  // 챗봇에 묻는 글에도 못 채운 것으로 남는다
+  const text = E.askText(m, { offer, dept: dept("지질학과"), targets: [target("서울대:사범대학 지구과학교육과")], plan: { ...empty(), "2-1": ["지구과학"] }, rules });
+  assert.ok(text.includes("- 그룹에 없는데 담은 과목: 지구과학") && text.includes("- 서울대 사범대학 지구과학교육과: 지구과학 (일반 선택, 우선 이수)"), text);
+});
+
+test("추천대로 담기: 꼭 먼저 배워야 하는 과목과 같은 학기에는, 순서대로 들을 길이 없는 학교에서만 담고 까닭을 알린다", () => {
+  const offer = unknown("안산고"), run = (rules, subjects = ["세포와 물질대사"], own = {}) => { const recs = E.recommend(m, { offer, dept: { name: "가상 학과", subjects }, rules }), plan = E.autoFill(m, recs, offer, { ...empty(), ...own }, rules); return [plan, E.candidates(m, recs, offer, plan, rules), E.warnings(m, plan, offer, rules).map((w) => [w.brief, w.text])]; };
+  const rest = { "3-1": one("논술", "보건"), "3-2": one("음악", "보건") }, both = { n: [1, 1], set: { 생명과학: 0, 세계사: 0, "세포와 물질대사": 1, 정치: 1 } };
+  // 두 과목을 2학년 2학기에만 여는 학교: 함께 담고 까닭을 적는다. 고른 자리에 붙는 경고는 아니다
+  const [plan, , said] = run({ "2-1": one("물리학", "음악"), "2-2": both, ...rest });
+  assert.deepEqual(plan["2-2"], ["생명과학", "세포와 물질대사"]);
+  assert.deepEqual(said, [[undefined, "「세포와 물질대사」와 먼저 배워야 하는 「생명과학」이 같은 학기예요. 우리 학교에는 「생명과학」을 먼저 배우고 「세포와 물질대사」를 들을 수 있는 학기가 없어요. 함께 들을 수 있는지 학교에 확인해 주세요."]]);
+  // 3학년에도 세포와 물질대사를 열지만 그 자리를 이미 골랐으면: 같은 학기에 담지도 후보로 권하지도 않는다
+  const later = { "2-1": one("물리학", "음악"), "2-2": both, "3-1": one("세포와 물질대사", "보건"), "3-2": one("음악", "논술") }, [full, spare, none] = run(later, ["세포와 물질대사"], { "3-1": ["보건"] });
+  assert.deepEqual([full["2-2"], full["3-1"], spare["2-2"][1], none], [["생명과학"], ["보건"], { list: [], wait: false }, []]);
+  assert.deepEqual(run(later)[0], { ...empty(), "2-2": ["생명과학"], "3-1": ["세포와 물질대사"] }); // 자리가 있으면 순서대로
+  // 뒤 학기 그룹을 아직 모르면 까닭을 지어내지 않는다
+  assert.deepEqual(run({ "2-2": both })[2].map((x) => x[1]), ["「세포와 물질대사」와 먼저 배워야 하는 「생명과학」이 같은 학기예요."]);
+  // 전국 편제표: 추천으로 담은 과목이 꼭 먼저 배워야 하는 과목과 같은 학기면, 순서대로 들을 길이 없는 학교다. 뒤집힌 순서는 없다
+  const school = new Map(m.schools.map((x) => [x[3], x])), at = (p, n) => ["1", ...E.TERMS].findIndex((t) => p[t].includes(n)); let same = 0;
+  for (const [code, years] of Object.entries(plans)) for (const year of Object.keys(years)) for (const d of ["의예과", "화학과"]) {
+    const o = E.schoolOffer(m, school.get(code)), rules = E.usePlan(m, years, year, {}), p = E.autoFill(m, E.recommend(m, { offer: o, dept: dept(d), rules }), o, empty(), rules), whole = E.withFixed(p, rules, o), open = (n) => E.termsOf(o, rules, n).map((t) => E.TERMS.indexOf(t));
+    for (const t of E.TERMS) for (const n of p[t]) for (const q of m.needs(n, o)) { const gap = at(whole, n) - at(whole, q); if (at(whole, q) < 0 || gap > 0) continue; same++; assert.ok(gap === 0 && !open(q).some((a) => open(n).some((b) => b > a)), `${school.get(code)[0]} ${year} ${d} ${q} → ${n}`); }
+  }
+  assert.ok(same > 30, String(same));
 });
 
 test("추천대로 담기: 꺼 둔 학기에 고른 것을 보고 앞 과목을 배웠는지 안다", () => {

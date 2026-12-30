@@ -342,7 +342,9 @@ function together(items, must, spots) {
 
 /** state: done(내 계획으로 채움) | later(3학년 과목까지 넣어 채움) | open(2학년 과목으로 채울 수 있음) | next(3학년 그룹의 과목까지 넣으면 채울 수 있음) | check(부족, 학교에 확인) */
 export function evaluate(model, target, offer, plan, rules = {}) {
-  const mine = planned(plan), third = new Set([...(plan["3-1"] || []), ...(plan["3-2"] || [])]);
+  // 그룹을 넣은 학기에 담았지만 어느 그룹에도 없는 과목은 우리 학교 계획에 없는 과목입니다. 채운 것으로 세지 않고 따로 모아(stray) 학교에 확인하라고 알립니다
+  const counts = (t) => (plan[t] || []).filter((n) => t === "1" || !rules[t] || groupOf(rules[t], n) !== null);
+  const all = planned(plan), mine = new Set(["1", ...TERMS].flatMap(counts)), third = new Set([...counts("3-1"), ...counts("3-2")]);
   // 정원을 넘겨 담은 그룹과 넘친 수. 어느 과목을 뺄지 아직 모르므로, 넘친 만큼은 채운 것으로 세지 않습니다
   const over = new Map(TERMS.flatMap((t) => usage(plan, rules, t).map(([used, max], g) => [`${t}|${g}`, used - max])).filter(([, n]) => n > 0));
   const seat = (n) => { const t = TERMS.find((x) => plan[x]?.includes(n)); return `${t}|${groupOf(rules[t], n)}`; };
@@ -353,7 +355,7 @@ export function evaluate(model, target, offer, plan, rules = {}) {
     const spots = (last) => (n) => (plan["1"]?.includes(n) ? [["", Infinity]] : TERMS.filter((t) => order[t] <= order[last]).flatMap((t) => {
       const g = groupOf(rules[t], n);
       if (typeof g === "number") return [[`${t}|${g}`, rules[t].n[g]]];
-      return g === "fix" || plan[t]?.includes(n) || (!rules[t] && offer.open(n).includes(t)) ? [["", Infinity]] : [];
+      return g === "fix" || (!rules[t] && (plan[t]?.includes(n) || offer.open(n).includes(t))) ? [["", Infinity]] : [];
     }));
     const soon = together(r.items, r.must, spots("2-2")), reach = together(r.items, r.must, spots("3-2")); // 2학년까지, 3학년까지 함께 들을 수 있는 과목
     const lack = Math.max(r.min - reach.length, r.must.filter((m) => !reach.includes(m)).length, 0);
@@ -362,7 +364,7 @@ export function evaluate(model, target, offer, plan, rules = {}) {
     const extra = new Map(over), sure = got.filter((n) => { const k = seat(n), left = extra.get(k); if (left) extra.set(k, left - 1); return !left; });
     const filled = (list) => enough(list) && !r.must.some((m) => over.has(seat(m)));
     const later = filled(sure) && !filled(sure.filter((n) => !third.has(n)));
-    return { ...r, got, open, lack, tight, over: enough(got) && !filled(sure), together: reach.length, state: later ? "later" : filled(sure) ? "done" : enough(soon) ? "open" : enough(reach) ? "next" : "check" };
+    return { ...r, got, stray: r.items.filter((n) => all.has(n) && !mine.has(n)), open, lack, tight, over: enough(got) && !filled(sure), together: reach.length, state: later ? "later" : filled(sure) ? "done" : enough(soon) ? "open" : enough(reach) ? "next" : "check" };
   });
 }
 
@@ -538,6 +540,11 @@ export function soundRule(model, rule, lost = []) {
 export const withFixed = (plan, rules, offer) =>
   Object.fromEntries([["1", learned(rules, offer)], ...TERMS.map((t) => [t, [...new Set([...fixedIn(rules, t), ...(plan[t] || [])])]])]);
 
+/** 이 학교에서 앞 과목(p)을 먼저 듣고 그다음 학기에 뒤 과목(n)을 들을 수 있는지. terms: 과목이 열리는 학기 */
+const orderly = (terms, p, n) => terms(p).some((a) => terms(n).some((b) => order[b] > order[a]));
+/** 선택 그룹에 그 과목이 있는 학기 (모두 듣는 과목 포함). 시간표만 있는 학기는 세지 않습니다 */
+const inGroups = (rules) => (n) => TERMS.filter((t) => groupOf(rules[t], n) !== null);
+
 /** 그룹별로 [담은 수, 골라야 하는 수] */
 export function usage(plan, rules, t) {
   const rule = rules?.[t];
@@ -568,6 +575,7 @@ export function autoFill(model, recs, offer, plan, rules = {}, past = {}) {
   const room = (t, n) => !shut.has(key(t, n)) && !full(key(t, n));
   const copy = () => Object.fromEntries(TERMS.map((t) => [t, [...next[t]]]));
   /** n을 t에 담을 수 있게, t와 같거나 늦은 학기에 있는 앞 과목을 더 앞 학기로 옮깁니다. 앞 학기에 열지 않거나 모두 듣는 과목이면 같은 학기까지는 그대로 둡니다.
+   *  다만 꼭 먼저 배워야 하는 과목은, 순서대로 들을 수 있는 학기가 있으면(뒤 학기의 자리가 찼을 뿐이면) 같은 학기에 담지 않습니다.
    *  앞 학기에도 여는데 자리가 없거나 직접 담은 과목이면 옮기지 않습니다. 그때는 n을 t에 담지 않습니다 */
   const pull = (n, t) => {
     const undo = next;
@@ -576,7 +584,11 @@ export function autoFill(model, recs, offer, plan, rules = {}, past = {}) {
       const now = at(p);
       if (!now || order[now] < order[t]) continue;
       const early = inGroup(p, all).filter((x) => order[x] < order[t]).reverse();
-      if (now === t && (!next[t].includes(p) || !early.length)) continue;
+      if (now === t && (!next[t].includes(p) || !early.length)) {
+        if (!model.needs(n, offer).includes(p) || !orderly(inGroups(all), p, n)) continue;
+        next = undo;
+        return false;
+      }
       const x = next[now]?.includes(p) && !mine.has(p) && early.find((x) => rules[x] && room(x, p) && model.ahead(p).every((q) => !at(q) || order[at(q)] <= order[x]));
       if (!x) { next = undo; return false; }
       next[now] = next[now].filter((y) => y !== p);
@@ -643,20 +655,22 @@ export function autoFill(model, recs, offer, plan, rules = {}, past = {}) {
 /** 추천으로 다 차지 않는 그룹에서, 추천이 가장 많은 교과의 과목을 후보로 고릅니다. 담지는 않습니다.
  *  wait: 앞 학기 과목을 먼저 골라야 후보가 생기는 그룹 */
 export function candidates(model, recs, offer, next, rules = {}, past = {}) {
-  const weight = {}, all = { ...past.rules, ...rules }, done = planned(withFixed({ ...next, ...past.plan }, all, offer));
+  const weight = {}, all = { ...past.rules, ...rules }, whole = withFixed({ ...next, ...past.plan }, all, offer), done = planned(whole);
   for (const r of recs) if (r.score >= 3) weight[r.subject.group] = (weight[r.subject.group] || 0) + 1;
   const grouped = (n) => TERMS.some((t) => typeof groupOf(all[t], n) === "number");
   const ready = (n) => model.ahead(n).every((p) => !model.byName.has(p) || done.has(p) || alreadyTaken(model, offer, all, p) || !grouped(p));
   return Object.fromEntries(TERMS.map((t) => [t, usage(next, rules, t).map(([used, max], g) => {
     if (used >= max) return { list: [], wait: false };
     const left = members(rules[t], g).filter((n) => !done.has(n)), kind = (n) => weight[model.byName.get(n).group] || 0;
-    const best = Math.max(0, ...left.map(kind)), pool = left.filter(ready);
+    // 꼭 먼저 배워야 하는 과목이 같은 학기에 있고, 이 과목을 뒤 학기에 들을 수 있으면 이 학기의 후보로 권하지 않습니다
+    const early = (n) => model.needs(n, offer).some((p) => whole[t].includes(p) && orderly(inGroups(all), p, n));
+    const best = Math.max(0, ...left.map(kind)), pool = left.filter((n) => ready(n) && !early(n));
     // 추천 정도가 같아서 하나로 정하지 못한 과목이 있으면 그 과목들을
     const strong = recs.filter((r) => r.score >= 3 && pool.includes(r.name));
     if (strong.length > max - used) return { list: strong.filter((r) => even(r, strong[0])).map((r) => r.name), wait: false };
     const list = best ? pool.filter((n) => kind(n) === best) : [];
     const known = list.filter((n) => recs.some((r) => r.name === n)); // 이유가 있는 과목으로 충분하면 그것만
-    return { list: known.length > max - used ? known : list, wait: !!best && !list.length };
+    return { list: known.length > max - used ? known : list, wait: !list.length && left.some((n) => best && kind(n) === best && !ready(n)) };
   })]));
 }
 
@@ -704,10 +718,12 @@ export function warnings(model, plan, offer, rules = {}, past = {}) {
   const mine = withFixed(plan, rules, offer);
   rules = { ...past.rules, ...rules };
   plan = withFixed({ ...plan, ...past.plan }, rules, offer);
-  /** 점선 순서인 p와 n이 같은 학기인데, n 다음 과목까지 들으려면 그럴 수밖에 없는 학교면 까닭을 덧붙입니다. 뒤 학기 그룹을 다 알고, 둘 다 학교가 정한 과목은 아닐 때만 */
+  /** 먼저 배우는 p와 n이 같은 학기인데 이 학교에서는 그럴 수밖에 없으면 까닭을 덧붙입니다. 뒤 학기 그룹을 다 알고, 둘 다 학교가 정한 과목은 아닐 때만.
+   *  실선 순서는 순서대로 들을 수 있는 학기가 없을 때, 점선 순서는 n 다음 과목까지 들으려면 그럴 수밖에 없을 때입니다 */
   const only = (p, n, t) => {
     const when = (x) => termsOf(offer, rules, x), later = (a, b) => order[b] > order[a], set = fixedIn(rules, t);
     if ((set.includes(p) && set.includes(n)) || !TERMS.every((x) => rules[x] || !later(t, x))) return "";
+    if (model.needs(n, offer).includes(p)) return orderly(when, p, n) ? "" : ` 우리 학교에는 ${josa(p, "을/를")} 먼저 배우고 ${josa(n, "을/를")} 들을 수 있는 학기가 없어요. 함께 들을 수 있는지 학교에 확인해 주세요.`;
     const d = model.after(n).find((d) => { const to = placeOf(plan, d); return to && later(t, to) && model.needs(d, offer).includes(n) && !when(p).some((a) => when(n).some((b) => later(a, b) && when(d).some((c) => later(b, c)))); });
     return d ? ` ${josa(d, "을/를")} 들으려면 이렇게 들어야 해요. 함께 들을 수 있는지 학교에 확인해 주세요.` : "";
   };
@@ -727,7 +743,7 @@ export function warnings(model, plan, offer, rules = {}, past = {}) {
         asked.add(p);
       } else if (!at) out.push({ name: n, ask: p, ...inline(p, `${josa(p, "을/를")} 먼저 배워야 하는데 고르지 않았어요.`), text: `${must(p) ? `${josa(n, "은/는")} ${josa(p, "을/를")} 먼저 배워야 하는 과목이에요.` : `「${n}」 전에 보통 ${josa(p, "을/를")} 먼저 배워요.`} 계획에 ${josa(p, "이/가")} 없어요.` });
       else if (order[at] > order[t]) out.push({ name: n, ...inline(p, `먼저 배울 ${josa(p, "이/가")} 더 뒤인 ${TERM_LABEL[at]}에 있어요.`), text: `${josa(n, "이/가")} ${first(p)} 「${p}」보다 앞 학기에 있어요.` });
-      else if (order[at] === order[t]) out.push({ name: n, ...inline(p, `먼저 배울 ${josa(p, "과/와")} 같은 학기예요.`), text: `${josa(n, "과/와")} ${first(p)} ${josa(p, "이/가")} 같은 학기예요.${must(p) ? "" : only(p, n, t)}` });
+      else if (order[at] === order[t]) out.push({ name: n, ...inline(p, `먼저 배울 ${josa(p, "과/와")} 같은 학기예요.`), text: `${josa(n, "과/와")} ${first(p)} ${josa(p, "이/가")} 같은 학기예요.${only(p, n, t)}` });
     }
     if (t[0] === "2" && groupOf(rules?.[t], n) === null && !offer.terms(n).includes(t) && !offer.missing.includes(t === "2-1" ? 1 : 2))
       out.push({ name: n, text: `${josa(n, "은/는")} 이 학교 ${TERM_LABEL[t]} 시간표에서 보이지 않았어요.` });

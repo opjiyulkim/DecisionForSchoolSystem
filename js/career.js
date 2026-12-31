@@ -112,16 +112,39 @@ export function sortPicks(index, picks) {
   return { used: index.sorted(from.keys()), from, unknown, unrelated };
 }
 
+/** 두 과목 묶음의 가중 자카드 유사도: 겹치는 과목의 IDF 합 / 두 묶음에 나오는 모든 과목의 IDF 합. 구성이 같으면 1, 겹치지 않으면 0 */
+export function jaccard(index, a, b) {
+  const one = new Set(a), other = new Set(b), add = (list) => sum(index.sorted(list).map((c) => index.idf.get(c) || 0)), every = add(new Set([...one, ...other]));
+  return every > 0 ? Math.min(add([...one].filter((c) => other.has(c))) / every, 1) : 0;
+}
+
+/** 내 선택 과목 기준의 차례. 앞의 것이 같을 때만 다음 것을 봅니다. 여러 점수를 섞은 종합 점수는 만들지 않습니다
+ *  overlap(기본): 겹치는 과목 수 → 가중 일치율 → 가중 자카드. 희망 학과를 보지 않으므로 희망 학과를 바꿔도 다른 학과끼리의 차례가 같습니다
+ *  near: 겹치는 과목 수 → 가중 일치율 → 희망 학과와의 유사도 → 가중 자카드 */
+export const SORTS = { overlap: ["count", "share", "jac"], near: ["count", "share", "near", "jac"] };
+
 /** 내가 선택한 과목 기준: 모든 학과를 다시 견줍니다. 겹치는 과목이 하나도 없는 학과는 넣지 않습니다
- *  rate = 겹치는 과목 수 / 고른 과목 수, share = 겹치는 과목의 IDF 합 / 고른 과목의 IDF 합
- *  차례: 겹치는 과목 수 → share → 희망 학과(dept)와의 유사도 → 가나다 */
-export function byPicks(index, picks, { dept = "", k = 8, weight = FINAL } = {}) {
-  const sorted = sortPicks(index, picks), mine = new Set(sorted.used), all = sum(sorted.used.map((c) => index.idf.get(c)));
-  const rows = !mine.size ? [] : index.depts
-    .map((d) => { const shared = d.items.filter((c) => mine.has(c)); return { name: d.name, area: d.area, size: d.items.length, shared: rare(index, shared), count: shared.length, rate: shared.length / mine.size, share: all > 0 ? Math.min(sum(shared.map((c) => index.idf.get(c))) / all, 1) : 0, near: dept ? similarity(index, dept, d.name, weight) : 0 }; })
-    .filter((r) => r.count > 0)
-    .sort((a, b) => b.count - a.count || close(b.share, a.share) || close(b.near, a.near) || abc(a.name, b.name));
-  return { ...sorted, total: mine.size, ...ranked(rows, k, (a, b) => a.count === b.count && !close(a.share, b.share) && !close(a.near, b.near)) };
+ *  rate(선택 과목 일치율) = 겹치는 과목 수 / 고른 과목 수, share(가중 일치율) = 겹치는 과목의 IDF 합 / 고른 과목의 IDF 합
+ *  jac = 고른 과목과 그 학과 관련 과목의 가중 자카드 유사도, near = 희망 학과(dept)와의 √IDF 코사인 유사도 (희망 학과가 없으면 null)
+ *  희망 학과는 목록에서 빼고 home으로 따로 돌려줍니다. at: 많이 겹치는 순(overlap)으로 넣으면 몇 위인지 */
+export function byPicks(index, picks, { dept = "", sort = "overlap", k = 8 } = {}) {
+  const sorted = sortPicks(index, picks), mine = new Set(sorted.used), all = sum(sorted.used.map((c) => index.idf.get(c))), base = index.byName.has(dept) ? dept : "", keys = SORTS[base ? sort : "overlap"] || SORTS.overlap;
+  const measure = (d) => {
+    const shared = d.items.filter((c) => mine.has(c));
+    return { name: d.name, area: d.area, size: d.items.length, shared: rare(index, shared), count: shared.length, rate: shared.length / mine.size, share: all > 0 ? Math.min(sum(shared.map((c) => index.idf.get(c))) / all, 1) : 0, jac: jaccard(index, sorted.used, d.items), near: base ? similarity(index, base, d.name) : null };
+  };
+  const by = (a, b, order = keys) => { for (const key of order) { const d = close(b[key], a[key]); if (d) return d; } return 0; };
+  const every = mine.size ? index.depts.map(measure) : [], rows = every.filter((r) => r.count > 0 && r.name !== base).sort((a, b) => by(a, b) || abc(a.name, b.name)), home = every.find((r) => r.name === base) || null;
+  if (home) home.at = home.count ? 1 + rows.filter((r) => by(r, home, SORTS.overlap) < 0).length : 0;
+  return { ...sorted, total: mine.size, home, ...ranked(rows, k, (a, b) => !by(a, b)) };
+}
+
+/** 다른 계열에서 찾아보기: 이미 보인 학과(shown)와 희망 학과의 계열(area)을 빼고, 계열마다 앞에서부터 each곳. 차례나 점수는 바꾸지 않습니다
+ *  least: 점수(일치율이나 유사도)가 이만큼은 되는 학과만. 관련이 적은 학과로 억지로 채우지 않습니다 */
+export function elsewhere(rows, { area = "", shown = [], score = (r) => r.rate, least = 0.5, each = 2 } = {}) {
+  const seen = new Set(shown), out = new Map();
+  for (const r of rows) if (r.area !== area && !seen.has(r.name) && score(r) >= least - 1e-12 && (out.get(r.area)?.length || 0) < each) out.set(r.area, [...(out.get(r.area) || []), r]);
+  return [...out].map(([name, list]) => ({ area: name, rows: list }));
 }
 
 /** 한 학과의 관련 과목을 희망 학과(dept)와 내 계획(mine: 담은 과목 이름)에 견주어 나눕니다

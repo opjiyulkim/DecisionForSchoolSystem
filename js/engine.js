@@ -545,54 +545,84 @@ const NEED = [["국어", 8], ["수학", 8], ["영어", 8], ["사회", 14], ["과
 const TOTAL = 174, CORE = 81; // 교과 이수 학점과, 국어·수학·영어를 더해 넘지 않아야 하는 학점. 174학점을 넘게 들으면 넘은 학점의 절반까지 더 들을 수 있습니다
 
 /** 학교가 정한 과목과 고른 과목의 학점을 교과(군)별로 더해 필수 이수 학점과 견줍니다. table은 plans.json의 한 해치 편제표입니다. 학점이 하나도 없으면 null
- *  학점을 모르는 과목(unknown)과 자리(open.dim), 그룹이 없거나 꺼 둔 학기(blank)는 어림하지 않고 뺍니다. 그런 것이 있으면 모자라 보여도 "check"입니다
- *  open: 남은 자리에서 채울 수 있음, swap: 고른 과목을 바꿔야 채울 수 있음, school: 이 학교의 편제로는 다 채울 수 없음(기준이 다른 학교일 수 있음) */
+ *  확실히 들을 과목만 셉니다. 아래는 빼고, 그 때문에 판정이 달라질 수 있으면 단정하지 않습니다
+ *    crowd: 정한 수보다 많이 담은 그룹 (어느 과목을 뺄지 모름) / stray: 담았지만 그 학기 그룹에 없는 과목 / unknown: 학점을 모르는 과목 / blank: 그룹이 없거나 꺼 둔 학기 / open.dim: 학점이 적혀 있지 않은 빈자리
+ *  교과의 state: done 채움 / open 빈자리에서 채울 수 있음 / hold 넘친 그룹을 정리해야 앎 / swap 고른 과목을 바꿔야 함 / school 이 학교 편제로는 다 채울 수 없음(기준이 다른 학교일 수 있음) / check 모르는 것이 있어 학교에 확인 */
 export function credits(model, plan, rules, offer, table) {
   if (!table?.c) return null;
-  const one = table.c["1"], zero = () => Array(9).fill(0), sums = zero().map((_, i) => one?.[i] || 0), room = zero(), limit = [...sums];
-  const unknown = [], blank = [], gym = new Set(), gymLeft = new Set(), open = { seats: 0, low: 0, high: 0, dim: 0 }, add = (list) => list.reduce((a, b) => a + b, 0);
-  let over = 0;
-  for (const t of TERMS) {
-    const first = t[0] === "1", rule = rules[t], mine = plan[t] || [];
-    if (!rule && !mine.length) { if (!first || table.t[t]) blank.push(t); continue; }
+  const common = table.c["0"], zero = () => Array(9).fill(0), add = (list) => list.reduce((a, b) => a + b, 0), isGym = 5;
+  const sums = zero().map((_, i) => common?.[i] || 0), limit = [...sums], room = zero(), held = zero(), end = { low: 0, high: 0 }; // end: 빈자리와 넘친 그룹을 정리했을 때 더해질 학점
+  const unknown = new Set(), stray = [], blank = [], crowd = [], gym = new Set(), gymLeft = new Set(), open = { seats: 0, low: 0, high: 0, dim: 0 };
+  let blur = false, coreHeld = 0;
+  const price = (t) => {
     const [base, ...rest] = table.c[t] || [0], odd = new Map(rest.flatMap(([c, ...list]) => list.map((i) => [i, c])));
-    const cost = new Map((table.t[t] || []).flatMap((g, k) => (k ? g.slice(1) : g)).map((i) => [model.all[i].name, odd.get(i) ?? base]));
-    const fixed = first ? [] : fixedIn(rules, t); // 1학년에 모두 듣는 과목은 one에 들어 있습니다
-    for (const n of [...fixed, ...mine]) {
-      if (!cost.get(n)) { unknown.push(n); continue; }
-      sums[model.area(n)] += cost.get(n);
-      if (model.area(n) === 5) gym.add(t);
+    return new Map((table.t[t] || []).flatMap((g, k) => (k ? g.slice(1) : g)).map((i) => [model.all[i].name, odd.get(i) ?? base]));
+  };
+  const put = (n, c, t) => {
+    if (!c) return unknown.add(n);
+    sums[model.area(n)] += c;
+    if (t && model.area(n) === isGym) gym.add(t);
+  };
+  const best = (list, k, a) => add(list.filter((x) => a === undefined || a(x.a)).map((x) => x.c).sort((x, y) => y - x).slice(0, k)), least = (list, k) => add(list.map((x) => x.c).sort((x, y) => x - y).slice(0, k)), is = (a) => (x) => x === a, core3 = (a) => a < 3;
+  if (common) { // 1학년에 다 같이 배우는 과목. 이용자가 지운 과목은 빼고, "1학년에 배웠어요"로 더한 과목은 학점을 모릅니다
+    const cost = price("1"), kept = fixedIn(rules, "1");
+    for (const n of kept) { put(n, cost.get(n)); limit[model.area(n)] += cost.get(n) || 0; }
+    if ([...cost.keys()].every((n) => model.area(n) !== isGym || kept.includes(n))) ["1-1", "1-2"].forEach((t, i) => { if (common[9] & (i + 1)) gym.add(t); });
+  }
+  for (const t of TERMS) {
+    const first = t[0] === "1", rule = rules[t], mine = plan[t] || [], cost = price(t);
+    if (!rule) {
+      if (!first || table.t[t]) blank.push(t);
+      for (const n of mine) put(n, cost.get(n), t);
+      continue;
     }
-    for (const n of fixed) limit[model.area(n)] += cost.get(n) || 0;
-    usage(plan, rules, t).forEach(([used, max], g) => {
-      const all = members(rule, g).map((n) => ({ n, c: cost.get(n) || 0, a: model.area(n) })).sort((x, y) => y.c - x.c), best = (list, a, k) => add(list.filter((x) => x.a === a).slice(0, k).map((x) => x.c));
-      for (let a = 0; a < 9; a++) limit[a] += best(all, a, max);
-      over += Math.max(used - max, 0);
-      if (used >= max) return;
-      const left = all.filter((x) => !mine.includes(x.n)), k = max - used;
+    if (!first || common) for (const n of fixedIn(rules, t)) { put(n, cost.get(n), t); limit[model.area(n)] += cost.get(n) || 0; }
+    stray.push(...mine.filter((n) => groupOf(rule, n) === null));
+    rule.n.forEach((max, g) => {
+      const all = members(rule, g).map((n) => ({ n, c: cost.get(n) || 0, a: model.area(n) })), here = all.filter((x) => mine.includes(x.n)), rest = all.filter((x) => !mine.includes(x.n)), k = max - here.length;
+      for (let a = 0; a < 9; a++) limit[a] += best(all, max, is(a));
+      if (k < 0) {
+        crowd.push({ t, names: here.map((x) => x.n), max });
+        blur ||= here.some((x) => !x.c);
+        end.low += least(here, max); end.high += best(here, max);
+        coreHeld += best(here, max, core3);
+        for (let a = 0; a < 9; a++) held[a] += best(here, max, is(a));
+        if (here.some((x) => x.a === isGym)) gymLeft.add(t);
+        return;
+      }
+      for (const x of here) put(x.n, x.c, t);
+      if (!k) return;
       open.seats += k;
-      if (left.some((x) => !x.c)) { open.dim += k; return; }
-      open.high += add(left.slice(0, k).map((x) => x.c));
-      open.low += add(left.slice(-k).map((x) => x.c));
-      for (let a = 0; a < 9; a++) room[a] += best(left, a, k);
-      if (left.some((x) => x.a === 5)) gymLeft.add(t);
+      if (rest.some((x) => !x.c)) { open.dim += k; return; }
+      open.low += least(rest, k); open.high += best(rest, k);
+      for (let a = 0; a < 9; a++) room[a] += best(rest, k, is(a));
+      if (rest.some((x) => x.a === isGym)) gymLeft.add(t);
     });
   }
-  const sure = !!one && !blank.length && !unknown.length && !open.dim, total = add(sums), core = sums[0] + sums[1] + sums[2];
-  const cap = CORE + Math.max(total + open.low - TOTAL, 0) / 2; // 빈자리를 모두 채웠을 때의 합계로 봅니다
+  end.low += open.low; end.high += open.high;
+  const sure = !!common && !blank.length && !unknown.size && !open.dim && !blur, total = add(sums), core = sums[0] + sums[1] + sums[2];
+  const cap = CORE + Math.max(total + end.low - TOTAL, 0) / 2, most = CORE + Math.max(total + end.high - TOTAL, 0) / 2; // 빈자리를 모두 채웠을 때의 합계로 봅니다
   const rows = NEED.map(([name, all, own], i) => {
     const need = (offer.kind === "자율고" && own) || all, lack = Math.max(need - sums[i], 0);
-    return { name, need, got: sums[i], lack, limit: limit[i], state: !lack ? "done" : room[i] >= lack ? "open" : !sure || sums[8] ? "check" : limit[i] < need ? "school" : "swap" };
+    const state = !lack ? "done" : room[i] >= lack ? "open" : room[i] + held[i] >= lack ? "hold" : !sure || sums[8] ? "check" : limit[i] < need ? "school" : "swap";
+    return { name, need, got: sums[i], lack, limit: limit[i], state };
   });
-  const terms = (one?.[9] || 0) + gym.size, later = [...gymLeft].filter((t) => !gym.has(t)).length;
-  return { rows, total, need: TOTAL, core, cap, gym: terms, gymState: terms >= 6 ? "done" : terms + later >= 6 ? "open" : "check", open, over, other: sums[8], unknown: [...new Set(unknown)], blank, one: !!one, sure };
+  const gyms = gym.size + [...gymLeft].filter((t) => !gym.has(t)).length;
+  return {
+    rows, total, need: TOTAL, end: [total + end.low, total + end.high], totalState: total >= TOTAL ? "done" : !sure || total + end.high < TOTAL ? "check" : crowd.length ? "hold" : "open",
+    core, cap, over: Math.max(core - most, 0), coreState: sure && core > most ? "over" : crowd.length && core + coreHeld > cap ? "hold" : !sure || core + sums[8] > cap ? "check" : "done",
+    must: add(rows.map((r) => r.need)), filled: add(rows.map((r) => Math.min(r.got, r.need))),
+    gym: gym.size, gymState: gym.size >= 6 ? "done" : gyms >= 6 ? "open" : "check", open, crowd, stray, other: sums[8], unknown: [...unknown], blank, one: !!common, sure,
+  };
 }
 
 /** 챗봇에 묻는 글에 넣을 학점 요약. 다시 계산하지 않아도 되게 기준과 함께 적습니다 */
-export function creditText({ rows, total, need, core, cap, gym, open, unknown, blank, one, other }) {
-  const out = [...(one ? [] : ["1학년 과목의 학점"]), ...blank.map((t) => TERM_LABEL[t]), ...unknown];
-  return [`교과별(괄호는 필수): ${rows.map((r) => `${r.name} ${r.got}(${r.need})`).join(", ")}`, `교과 합계 ${total}(${need} 이상), 국어·수학·영어 합계 ${core}(${cap} 이하), 체육 ${gym}학기(6학기)`,
-    ...(open.seats ? [`아직 고르지 않은 자리 ${open.seats}개${open.dim ? `(${open.dim}개는 학점을 모름)` : `(${open.low === open.high ? open.low : `${open.low}~${open.high}`}학점)`}`] : []), ...(other ? [`어느 교과인지 모르는 ${other}학점은 합계에만 더했어요`] : []), ...(out.length ? [`학점을 확인하지 못해 빼고 센 것: ${out.join(", ")}`] : [])];
+export function creditText({ rows, total, need, must, filled, core, cap, over, coreState, gym, open, crowd, stray, unknown, blank, one, other }) {
+  const out = [...(one ? [] : ["1학년 과목의 학점"]), ...blank.map((t) => TERM_LABEL[t]), ...unknown], told = { over: `, ${over}학점 넘음`, hold: ", 넘친 그룹을 정리해야 알 수 있음", check: ", 모르는 학점이 있어 확인 필요" }[coreState] || "";
+  return [`교과별(괄호는 필수): ${rows.map((r) => `${r.name} ${r.got}(${r.need})`).join(", ")}`, `필수 학점은 ${must} 가운데 ${filled}을 채웠어요`, `교과 합계 ${total}(${need} 이상), 국어·수학·영어 합계 ${core}(${cap} 이하${told}), 체육 ${gym}학기(6학기)`,
+    ...(open.seats ? [`아직 고르지 않은 자리 ${open.seats}개${open.dim ? `(${open.dim}개는 학점을 모름)` : `(${open.low === open.high ? open.low : `${open.low}~${open.high}`}학점)`}`] : []),
+    ...crowd.map((x) => `정한 수보다 많이 담아 세지 않은 그룹: ${TERM_LABEL[x.t]} ${x.names.join(", ")} (이 가운데 ${x.max}과목만 들을 수 있음)`), ...(stray.length ? [`그룹에 없어서 세지 않은 과목: ${stray.join(", ")}`] : []),
+    ...(other ? [`어느 교과인지 모르는 ${other}학점은 합계에만 더했어요`] : []), ...(out.length ? [`학점을 확인하지 못해 빼고 센 것: ${out.join(", ")}`] : [])];
 }
 
 /** 내 계획에 "모두 듣는 과목"을 더한 것. 대학 조건과 순서를 따질 때 씁니다. */
@@ -1005,9 +1035,10 @@ export function decodeState(str, model) {
 }
 
 // ---------- 그룹 공유 링크 ----------
-/** 학교와 선택 그룹만 담습니다. 희망 학과와 고른 과목은 넣지 않습니다. */
-export function encodeShare(school, rules) {
-  const body = [school, ...packRules(rules)].join(".");
+/** 학교와 선택 그룹, 그리고 어느 입학 연도의 편제표인지(year, 알 때만) 담습니다. 희망 학과와 고른 과목은 넣지 않습니다.
+ *  그룹이 같아도 해마다 과목의 학점이 다를 수 있어서 연도를 함께 적습니다 */
+export function encodeShare(school, rules, year = "") {
+  const body = [school, ...(/^20\d\d$/.test(year) ? [`y${year}`] : []), ...packRules(rules)].join(".");
   return `${body}.${hash(body).slice(-3)}`;
 }
 
@@ -1015,7 +1046,8 @@ export function encodeShare(school, rules) {
 export function decodeShare(model, text) {
   const cut = text.lastIndexOf("."), body = text.slice(0, cut);
   if (cut < 0 || hash(body).slice(-3) !== text.slice(cut + 1)) return null;
-  const [code, ...parts] = body.split("."), school = model.schools.find((s) => s[3] === code);
+  const [code, ...rest] = body.split("."), school = model.schools.find((s) => s[3] === code);
+  const year = /^y20\d\d$/.test(rest[0]) ? rest[0].slice(1) : "", parts = year ? rest.slice(1) : rest; // 연도가 없는 예전 링크도 엽니다
   const rules = {}, lost = [];
   for (const part of parts) {
     const t = part[0] === "c" ? "3-1" : Object.keys(SHARE_TERM).find((k) => SHARE_TERM[k] === part[0]);
@@ -1024,7 +1056,7 @@ export function decodeShare(model, text) {
     if (rule.n.length > MAX_GROUPS || checkRule(rule).some(Boolean)) return null;
     rules[t] = rule;
   }
-  return school && Object.keys(rules).length ? { school, rules, ...(parts.some((x) => x[0] === "c") ? { third: true } : {}), ...(lost.length ? { lost: new Set(lost).size } : {}) } : null;
+  return school && Object.keys(rules).length ? { school, rules, ...(year ? { year } : {}), ...(parts.some((x) => x[0] === "c") ? { third: true } : {}), ...(lost.length ? { lost: new Set(lost).size } : {}) } : null;
 }
 
 export function allTargets(ref) {

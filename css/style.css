@@ -136,7 +136,7 @@ h2 { font-size: 1.6rem; font-weight: 800; letter-spacing: -.03em; margin: 0; lin
 .bar { position: relative; height: 18px; background: linear-gradient(var(--line), var(--line)) no-repeat left / var(--need) 100%; border-radius: 3px; } /* 회색은 필수, 안쪽 색은 담은 학점 */
 .bar i { position: absolute; left: 0; top: 4px; bottom: 4px; width: var(--got); background: var(--c); border-radius: 2px; } .bar::after { content: ""; position: absolute; left: var(--need); top: -2px; bottom: -2px; width: 2px; margin-left: -2px; background: var(--ink); }
 .num { font-weight: 500; color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; } .num strong { color: var(--ink); font-weight: 800; } .st.bad { color: var(--bad); }
-#sec-credit .notes { margin: 12px 0 0; padding-left: 20px; color: var(--soft); font-size: .92rem; } #sec-credit > .tip { margin: 12px 0 0; }
+.left-out { margin: 14px 0 0; padding-left: 20px; font-size: .94rem; } .left-out li + li { margin-top: 4px; } #sec-credit > .tip { margin: 14px 0 0; padding: 0; }
 
 .tabs { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-bottom: 12px; }
 .tabs button { border: 0; border-bottom: 5px solid transparent; background: none; padding: 7px 0 5px; font-weight: 600; color: var(--soft); }

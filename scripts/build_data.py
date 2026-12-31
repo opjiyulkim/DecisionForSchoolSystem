@@ -4,7 +4,7 @@ import csv, hashlib, json, re, unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from plan_names import key, plans
+from plan_names import key, packed, plans
 from plan_why import IB, IB_NEW, NOW, OTHER
 from univ_requirements import areas, related, requirements
 
@@ -228,16 +228,31 @@ near = {bare(n): a for n, a in area_of.items()}
 COMMON = [("공통국어", 0), ("공통수학", 1), ("공통영어", 2), ("한국사", 3), ("통합사회", 3), ("공통사회", 3), ("통합과학", 4), ("공통과학", 4), ("통학과학", 4), ("과학탐구실험", 4), ("과학실험탐구", 4), ("체육", 5), ("채육", 5)]
 first_area = lambda n: near.get(bare(n), next((a for w, a in COMMON if bare(n).startswith(w)), 8))
 strange = Counter()
+at = {n: i for i, n in enumerate(name_of)}
 for years in school_plans.values():
     for p in years.values():
         one = p.pop("one", None)
-        if one:  # 1학년에 다 같이 배우는 과목의 교과별 학점 9칸(마지막은 교과를 모르는 것)과, 체육을 듣는 학기 수
-            sums = [0] * 9
-            for names, c, _ in one:
-                found = {first_area(n) for n in names}
-                strange.update(n for n in names if first_area(n) == 8)
-                sums[found.pop() if len(found) == 1 else 8] += c
-            p.setdefault("c", {})["1"] = [*(int(x) if x == int(x) else x for x in sums), len({t for names, _, t in one if all(first_area(n) == 5 for n in names)})]
+        if not one:
+            continue
+        # 1학년에 다 같이 배우는 과목 가운데 앱의 그룹에 보이는 것은 과목마다의 학점("1", "1-1", "1-2")으로 두고, 보이지 않는 것(공통 과목 등)만 교과별로 더해 "0"에 둡니다.
+        # "0"의 열째 칸은 체육을 듣는 학기입니다 (1은 1학기, 2는 2학기, 3은 둘 다). 창의적 체험활동은 교과가 아니라서 뺍니다
+        sums, seen, gym = [0] * 9, {}, 0
+        for names, c, t in one:
+            if names[0].startswith("창체"):
+                continue
+            shown = {name_of[i] for i in p["t"].get(t, p["t"].get("1", [[]]))[0]}
+            if t not in p["t"] and all(first_area(n) == 5 for n in names):
+                gym |= int(t[-1])
+            if len(names) == 1 and names[0] in shown:
+                if t not in p["t"]:
+                    seen[names[0]] = seen.get(names[0], 0) + c
+                continue
+            found = {first_area(n) for n in names}
+            strange.update(n for n in names if first_area(n) == 8)
+            sums[found.pop() if len(found) == 1 else 8] += c
+        p.setdefault("c", {})["0"] = [*(int(x) if x == int(x) else x for x in sums), gym]
+        if seen:
+            p["c"]["1"] = packed(seen, at.get)
 
 # 학기마다 그 과목을 여는 학교와 모두 듣게 하는 학교의 비율(%). 시간표가 없는 3학년 그룹을 만들 때 많이 여는 과목부터 보여 줍니다.
 # 학교마다 가장 새 입학 연도의 표를 하나만 셉니다. 부산은 열 수 있는 과목을 모두 적은 표라서 여는 비율을 셀 때는 뺍니다.

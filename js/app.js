@@ -488,36 +488,48 @@ function board(recs) {
     ${warn.length ? `<ul class="warns">${warn.map((w) => `<li>${esc(w.text)}${w.ask ? ` <button type="button" class="link" data-learned="${esc(w.ask)}">1학년에 배웠어요</button>` : ""}</li>`).join("")}</ul>` : ""}</section>`;
 }
 
-/** 지금 쓰는 편제표의 학점으로 센 결과. 편제표를 불러오지 않았으면 null, 과목별 학점을 모르는 편제표면 false */
+/** 지금 그룹이 어느 입학 연도의 편제표인지. 그룹이 같은 해가 여럿이고 고른 해를 모르면 모두 */
+const planYears = () => (!now ? [] : now.years.includes(st.year) ? [st.year] : now.years);
+
+/** 지금 쓰는 편제표의 학점으로 센 결과. 편제표를 불러오지 않았으면 null, 과목별 학점을 모르는 편제표면 { none }, 그룹은 같은데 학점이 다른 해가 있어 골라야 하면 { ask: 입학 연도들 } */
 function credit() {
-  const year = now && (now.years.includes(st.year) ? st.year : now.years[0]);
-  return year ? E.credits(model, st.plan, st.rules, offer, plans[st.school][year]) || false : null;
+  if (!now) return null;
+  const years = planYears(), all = years.map((y) => E.credits(model, st.plan, st.rules, offer, plans[st.school][y]));
+  if (all.some((c) => JSON.stringify(c) !== JSON.stringify(all[0]))) return { ask: years };
+  return all[0] ? { ...all[0], years } : { none: true };
 }
 
-/** 졸업에 필요한 학점을 교과별로 얼마나 채웠는지. 모르는 학점은 어림하지 않고, 무엇을 빼고 셌는지 적습니다 */
+/** 졸업에 필요한 학점을 교과별로 얼마나 채웠는지. 확실하지 않은 것은 빼고 세고, 무엇을 뺐는지와 그래서 판정할 수 없는 것을 적습니다 */
 function creditSection() {
   const c = credit(), head = (text) => `<section id="sec-credit"><div class="sec-head"><div><h2>졸업 학점 점검</h2><p>${text}</p></div></div>`;
-  if (c === null) return "";
-  if (!c) return `${head("이 편제표는 과목별 학점을 확인하지 못해서 셀 수 없어요. 원본에 적힌 학점을 더해 보거나 학교에 물어보세요.")}</section>`;
-  const { seats, low, high, dim } = c.open, span = (a, b) => (a === b ? `${a}` : `${a}~${b}`), chip = (state, text) => `<span class="st ${state}">${text}</span>`;
-  const top = Math.max(...c.rows.map((r) => Math.max(r.got, r.need))), wide = (n) => `${Math.round((1000 * n) / top) / 10}%`, ask = "학교에 확인";
+  if (!c) return "";
+  if (c.none) return `${head("이 편제표는 과목별 학점을 확인하지 못해서 셀 수 없어요. 원본에 적힌 학점을 더해 보거나 학교에 물어보세요.")}</section>`;
+  if (c.ask) return `${head(`${c.ask.map((y) => `${y}년`).join("과 ")} 입학생의 선택 그룹이 같아서 어느 편제표인지 알 수 없어요. 과목의 학점이 서로 다르니 입학 연도를 골라 주세요.`)}
+    <div class="acts">${c.ask.map((y) => `<button type="button" class="btn" data-year="${y}" data-f="year|${y}">${y}년 입학생</button>`).join("")}</div></section>`;
+  const { seats, low, high, dim } = c.open, span = (a, b) => (a === b ? `${a}` : `${a}~${b}`), chip = (state, text) => `<span class="st ${state}">${text}</span>`, ask = chip("check", "학교에 확인"), tidy = chip("check", "그룹 먼저 정리");
+  const top = Math.max(...c.rows.map((r) => Math.max(r.got, r.need))), wide = (n) => `${Math.round((1000 * n) / top) / 10}%`, mark = (r) => ({ done: chip("done", `채움${r.got > r.need ? ` +${r.got - r.need}` : ""}`), open: chip("open", `${r.lack}학점 더`), swap: chip("bad", `${r.lack}학점 모자람`), hold: tidy })[r.state] || ask;
   const bars = c.rows.map((r, i) => `<li><b>${esc(r.name).replaceAll("/", "/<wbr>")}</b><span class="bar" style="--got:${wide(r.got)};--need:${wide(r.need)};--c:${color(["국어", "수학", "영어", "사회", "과학", "체육", "예술", "교양"][i])}" aria-hidden="true"><i></i></span>
-    <span class="num"><strong>${r.got}</strong> / ${r.need}학점</span>${chip({ school: "check", swap: "bad" }[r.state] || r.state, { done: "채움", open: `${r.lack}학점 더`, swap: `${r.lack}학점 모자람` }[r.state] || ask)}</li>`).join("");
-  const more = c.need - c.total, room = c.cap - c.core;
+    <span class="num"><strong>${r.got}</strong> / ${r.need}학점</span>${mark(r)}</li>`).join("");
+  const those = (state) => c.rows.filter((r) => r.state === state), swap = those("swap"), school = those("school"), short = c.must - c.filled, more = c.need - c.total;
+  const steps = [c.crowd.length && "넘친 그룹을 정리하", seats && `아직 고르지 않은 ${seats}자리${dim ? "" : `(${span(low, high)}학점)`}를 채우`].filter(Boolean);
   const sum = [
-    ["교과 합계", `${c.total} / ${c.need}학점 이상`, more <= 0 ? chip("done", "채움") : c.sure && c.total + high >= c.need ? chip("open", `${more}학점 더`) : chip("check", ask),
-      `${!seats ? "" : dim ? `아직 고르지 않은 자리가 ${seats}개 있고, 그 가운데 ${dim}개는 편제표에 학점이 적혀 있지 않아요.` : `아직 고르지 않은 ${seats}자리(${span(low, high)}학점)를 채우면 ${span(c.total + low, c.total + high)}학점이에요.`}${c.sure && c.total + high < c.need ? " 편제표에 빠진 것이 있는지 학교에 확인하세요." : ""}`.trim()],
-    ["국어·수학·영어 합계", `${c.core} / ${c.cap}학점 이하`, room >= 0 ? chip("done", "넘지 않음") : c.sure ? chip("bad", `${-room}학점 넘음`) : chip("check", ask),
-      room < 0 ? "이 세 교과를 더해 넘지 않아야 하는 학점이에요. 다른 교과로 바꾸거나 학교에 물어보세요." : seats && c.sure ? `이 세 교과는 앞으로 ${Math.floor(room)}학점까지 더 고를 수 있어요.` : ""],
-    ["체육", `${c.gym} / 6학기`, c.gymState === "open" ? chip("open", "골라야 해요") : chip(c.gymState, c.gymState === "done" ? "채움" : ask), c.gymState === "done" ? "" : `체육은 학기마다 들어야 해요. ${c.gymState === "open" ? "남은 자리에서 체육 과목을 고를 수 있어요." : "체육이 보이지 않거나 빼고 센 학기가 있으니 학교에 확인하세요."}`],
+    ["필수 학점 합계", `${c.filled} / ${c.must}학점`, !short ? chip("done", "채움") : c.rows.every((r) => ["done", "open"].includes(r.state)) ? chip("open", `${short}학점 더`) : those("hold").length ? tidy : swap.length ? chip("bad", `${short}학점 모자람`) : ask, "교과마다 필수 학점까지만 더한 값이에요."],
+    ["교과 합계", `${c.total} / ${c.need}학점 이상`, { done: chip("done", "채움"), open: chip("open", `${more}학점 더`), hold: tidy }[c.totalState] || ask,
+      `${!steps.length ? "" : dim ? `${steps.join("고 ")}야 해요. 그 가운데 ${dim}자리는 편제표에 학점이 적혀 있지 않아요.` : `${steps.join("고 ")}면 ${span(...c.end)}학점이에요.`}${c.sure && c.end[1] < c.need ? " 편제표에 빠진 것이 있는지 학교에 확인하세요." : ""}`.trim()],
+    ["국어·수학·영어 합계", `${c.core} / ${c.cap}학점 이하`, { done: chip("done", "넘지 않음"), over: chip("bad", `${c.over}학점 넘음`), hold: tidy }[c.coreState] || ask,
+      { over: "이 세 교과를 더해 넘지 않아야 하는 학점이에요. 다른 교과로 바꾸거나 학교에 물어보세요.", hold: "정한 수보다 많이 담은 그룹이 있어서 아직 알 수 없어요. 그 그룹을 먼저 정리해 주세요.",
+        check: c.core > c.cap ? "확인한 학점만으로도 넘을 수 있어요. 빼고 센 것이 있으니 학교에 확인하세요." : "확인한 학점만 더하면 넘지 않지만, 빼고 세거나 교과를 모르는 과목이 있어서 단정할 수 없어요.", done: seats ? `이 세 교과는 앞으로 ${Math.floor(c.cap - c.core)}학점까지 더 고를 수 있어요.` : "" }[c.coreState]],
+    ["체육", `${c.gym} / 6학기`, { done: chip("done", "채움"), open: chip("open", "골라야 해요") }[c.gymState] || ask, c.gymState === "done" ? "" : `체육은 학기마다 들어야 해요. ${c.gymState === "open" ? "남은 자리에서 체육 과목을 고를 수 있어요." : "체육이 보이지 않거나 빼고 센 학기가 있으니 학교에 확인하세요."}`],
   ].map(([name, text, state, tip]) => `<li><div class="row"><b>${name} <span class="num">${text}</span></b>${state}</div>${tip ? `<p>${tip}</p>` : ""}</li>`).join("");
-  const names = (list) => (list.length > 3 ? `${list.slice(0, 3).join(", ")} 등 ${list.length}과목` : list.join(", "));
-  const those = (state) => c.rows.filter((r) => r.state === state), swap = those("swap"), school = those("school");
-  const notes = [swap.length && `${esc(swap.map((r) => r.name).join(", "))}: 남은 자리로는 모자라요. 고른 과목을 바꿔야 채울 수 있어요.`,
-    school.length && `${esc(school.map((r) => `${r.name} ${r.limit}학점`).join(", "))}: 우리 학교 편제표대로면 여기까지만 들을 수 있어요. 자율형 공립고처럼 기준이 다른 학교일 수 있으니 학교에 확인하세요.`, !c.one && "1학년 과목의 학점을 확인하지 못해서 빼고 셌어요.", c.blank.length && `${say(c.blank)}는 그룹이 없거나 꺼 두어서 빼고 셌어요.`, c.unknown.length && `${esc(E.josa(names(c.unknown), "은/는"))} 이 편제표에서 학점을 확인하지 못해 빼고 셌어요.`,
-    c.other && `어느 교과인지 확인하지 못한 ${c.other}학점은 교과 합계에만 더했어요.`, c.over && "정한 수보다 많이 담은 그룹이 있어서 학점이 실제보다 많게 나와요.", offer.kind === "자율고" && "자율고는 예술 5학점, 기술·가정/정보/제2외국어/한문/교양 12학점이 기준이에요."].filter(Boolean);
-  return `${head(`학교가 정한 과목과 내가 고른 과목의 학점을 더했어요. ${(now.years.includes(st.year) ? st.year : now.years[0])}년 입학생 편제표 기준이고, 막대의 검은 선이 꼭 채워야 하는 학점이에요.`)}
-    <ul class="credits">${bars}</ul><ul class="req">${sum}</ul>${notes.length ? `<ul class="notes">${notes.map((x) => `<li>${x}</li>`).join("")}</ul>` : ""}
+  const names = (list) => (list.length > 3 ? `${list.slice(0, 3).join(", ")} 등 ${list.length}과목` : list.join(", ")), topic = (list) => esc(E.josa(names(list), "은/는"));
+  const notes = [...c.crowd.map((x) => `${E.TERM_LABEL[x.t]}의 ${topic(x.names)} 이 가운데 ${x.max}과목만 들을 수 있어요. 뺄 과목을 정할 때까지 세지 않아요.`),
+    c.stray.length && `${topic(c.stray)} 그 학기의 선택 그룹에 없어서 세지 않았어요. 열리는지 학교에 확인하세요.`,
+    swap.length && `${esc(swap.map((r) => r.name).join(", "))}: 남은 자리로는 모자라요. 고른 과목을 바꿔야 채울 수 있어요.`,
+    school.length && `${esc(school.map((r) => `${r.name} ${r.limit}학점`).join(", "))}: 우리 학교 편제표대로면 여기까지만 들을 수 있어요. 자율형 공립고처럼 기준이 다른 학교일 수 있으니 학교에 확인하세요.`,
+    !c.one && "1학년 과목의 학점을 확인하지 못해서 빼고 셌어요.", c.blank.length && `${say(c.blank)}는 그룹이 없거나 꺼 두어서 빼고 셌어요.`, c.unknown.length && `${topic(c.unknown)} 이 편제표에서 학점을 확인하지 못해 빼고 셌어요.`,
+    c.other && `어느 교과인지 확인하지 못한 ${c.other}학점은 교과 합계에만 더했어요.`, offer.kind === "자율고" && "자율고는 예술 5학점, 기술·가정/정보/제2외국어/한문/교양 12학점이 기준이에요."].filter(Boolean);
+  return `${head(`학교가 정한 과목과 내가 고른 과목의 학점을 더했어요. ${c.years.join("·")}년 입학생 편제표 기준이고, 막대의 검은 선이 꼭 채워야 하는 학점이에요.`)}
+    <ul class="credits">${bars}</ul><ul class="req">${sum}</ul>${notes.length ? `<ul class="left-out">${notes.map((x) => `<li>${x}</li>`).join("")}</ul>` : ""}
     <p class="tip">근거: 교육부 고시 제2022-33호의 고등학교 학점 배당 기준. 교과 합계가 174학점을 넘으면 국어·수학·영어는 81학점에 넘은 학점의 절반까지 더 들을 수 있어요. 학점은 학교가 바꿀 수 있으니 졸업 요건은 학교에 꼭 확인하세요.</p></section>`;
 }
 
@@ -823,7 +835,7 @@ function applyRules(had = st.auto.length) {
 // ---------- 챗봇에게 묻기 ----------
 /** name: 과목 하나를 물어볼 때. 없으면 지금 계획을 묻습니다 */
 function openAsk(name = "") {
-  const text = name ? E.askSubject(model, { offer, dept, name }) : E.askText(model, { offer, dept, targets: chosen, plan: st.plan, rules: st.rules, terms: active(), example: st.example, from: planName(), note: now?.note, credit: credit() }), d = $("#detail");
+  const text = name ? E.askSubject(model, { offer, dept, name }) : E.askText(model, { offer, dept, targets: chosen, plan: st.plan, rules: st.rules, terms: active(), example: st.example, from: planName(), note: now?.note, credit: credit()?.rows ? credit() : null }), d = $("#detail");
   d.className = "talk";
   d.innerHTML = `<h3 id="d-title">챗봇에게 물어볼 내용</h3><p class="lead">${name ? `${esc(E.josa(name, "이/가"))} 어떤 과목인지 묻는 글이에요.` : "지금 계획을 질문으로 정리했어요."} 복사해서 챗봇 대화창에 붙여넣으세요. 궁금한 점은 고쳐 써도 돼요.</p>
     <textarea id="asktext" spellcheck="false" aria-label="챗봇에 붙여넣을 질문">${esc(text)}</textarea>
@@ -859,9 +871,10 @@ const summary = (rules) => (E.learned(rules).length ? `<dt>1학년</dt><dd>배�
 }).join("");
 
 function openShare() {
-  const url = `${location.origin}${location.pathname}#g=${E.encodeShare(st.school, st.rules)}`, d = $("#detail");
+  const [year, other] = planYears(), sure = year && !other ? year : ""; // 어느 해인지 알 때만 함께 보냅니다
+  const url = `${location.origin}${location.pathname}#g=${E.encodeShare(st.school, st.rules, sure)}`, d = $("#detail");
   d.className = "";
-  d.innerHTML = `<h3 id="d-title" tabindex="-1" autofocus>선택 그룹 공유</h3><p class="lead">${esc(offer.name)}의 선택 그룹만 담긴 링크예요. 희망 학과와 고른 과목은 들어가지 않아요.</p>
+  d.innerHTML = `<h3 id="d-title" tabindex="-1" autofocus>선택 그룹 공유</h3><p class="lead">${esc(offer.name)}의 선택 그룹${sure ? `과 입학 연도(${sure}년)` : ""}만 담긴 링크예요. 희망 학과와 고른 과목은 들어가지 않아요.</p>
     <dl>${summary(st.rules)}</dl><input id="sharelink" class="linkbox" type="text" readonly value="${esc(url)}" aria-label="공유 링크">
     <div class="acts"><button type="button" class="btn main" data-sharecopy>링크 복사</button>${navigator.share ? `<button type="button" class="btn" data-sharesend>다른 앱으로 보내기</button>` : ""}<button type="button" class="btn quiet" data-close>닫기</button></div>`;
   d.showModal();
@@ -875,13 +888,13 @@ function receive(text) {
   if (!incoming) {
     d.innerHTML = `<h3 id="d-title">그룹을 불러올 수 없어요</h3><p class="lead">링크가 중간에 잘렸거나 잘못됐어요. 보낸 사람에게 링크를 다시 받아 주세요.</p><div class="acts"><button type="button" class="btn main" data-close>닫기</button></div>`;
   } else {
-    const { school, rules } = incoming, same = st.school === school[3], own = same ? st : E.decodeState(savedRules()[school[3]] || "", model);
+    const { school, rules, year } = incoming, same = st.school === school[3], own = same ? st : E.decodeState(savedRules()[school[3]] || "", model);
     // 꺼 둔 학기에 치워 둔 그룹도, 같은 학기의 그룹을 받으면 바뀝니다
     const old = (t) => own.rules[t] || ((rules[t] || !same) && own.parked[t]?.rule), gone = ["1", ...E.TERMS].filter((t) => old(t) && !E.sameRule(old(t), rules[t]));
     const lose = [];
     if (gone.length) lose.push(`이 학교에 만들어 둔 내 그룹(${say(gone)})`);
     if (!same && E.planned(st.plan).size) lose.push(`지금 보던 ${offer ? `${offer.name} ` : ""}과목 계획`);
-    d.innerHTML = `<h3 id="d-title" tabindex="-1" autofocus>${esc(school[0])} 선택 그룹</h3><p class="lead">친구가 공유한 그룹이에요. 편제표는 입학 연도마다 다를 수 있으니, 우리 학년 것이 맞는지 확인하세요.</p>
+    d.innerHTML = `<h3 id="d-title" tabindex="-1" autofocus>${esc(school[0])} 선택 그룹</h3><p class="lead">친구가 공유한 ${year ? `${year}년 입학생의 ` : ""}그룹이에요. 편제표는 입학 연도마다 다를 수 있으니, 우리 학년 것이 맞는지 확인하세요.</p>
       <dl>${summary(rules)}</dl>${incoming.lost ? `<p class="warnline">지금 자료에 없는 과목 ${incoming.lost}개는 빠져요. 불러온 뒤 편제표를 보고 넣어 주세요.</p>` : ""}${lose.length ? `<p class="warnline">불러오면 ${esc(lose.join("과 "))}이 바뀌어요.</p>` : ""}
       <div class="acts"><button type="button" class="btn main" data-import>그룹 불러오기</button><button type="button" class="btn quiet" data-close>닫기</button></div>`;
   }
@@ -889,7 +902,7 @@ function receive(text) {
 }
 
 function importRules() {
-  const { school, rules, third, lost } = incoming;
+  const { school, rules, third, lost, year } = incoming;
   if (st.school !== school[3]) {
     Object.assign(st, { school: school[3], plan: emptyPlan(), auto: [], off: [...E.DEFAULT_OFF], parked: {} });
     opened.clear();
@@ -897,7 +910,7 @@ function importRules() {
   }
   const had = st.auto.length;
   st.rules = rules;
-  delete st.year; // 친구가 준 그룹이라 어느 해 편제표인지 새로 알아봅니다
+  if (year) st.year = year; else delete st.year; // 예전 링크에는 연도가 없어서, 어느 해 편제표인지 새로 알아봅니다
   for (const t of st.off) if (rules[t]) wake(t);
   offer = E.schoolOffer(model, school, st.off);
   incoming = null;
@@ -1056,7 +1069,7 @@ function toggle(name, term) {
 document.addEventListener("click", async (e) => {
   if (justDragged) return;
   if (e.target === $("#detail")) return !$("#detail").className && $("#detail").close(); // 그룹이나 질문을 고치다가 바깥을 눌러 잃지 않게
-  const b = e.target.closest("[data-toggle],[data-info],[data-back],[data-hush],[data-jump],[data-fill],[data-clear],[data-copy],[data-print],[data-tab],[data-untarget],[data-close],[data-example],[data-rule],[data-ask],[data-asksubject],[data-askgo],[data-share],[data-sharecopy],[data-sharesend],[data-import],[data-learned],[data-unfix],[data-onoff],[data-undo],[data-addtext],[data-chip],[data-num],[data-kind],[data-put],[data-addgroup],[data-delgroup],[data-split],[data-saverule],[data-norule],[data-dropown],[data-plan],[data-load],[data-mine]");
+  const b = e.target.closest("[data-toggle],[data-info],[data-back],[data-hush],[data-jump],[data-fill],[data-clear],[data-copy],[data-print],[data-tab],[data-untarget],[data-close],[data-example],[data-rule],[data-ask],[data-asksubject],[data-askgo],[data-share],[data-sharecopy],[data-sharesend],[data-import],[data-learned],[data-unfix],[data-onoff],[data-undo],[data-addtext],[data-chip],[data-num],[data-kind],[data-put],[data-addgroup],[data-delgroup],[data-split],[data-saverule],[data-norule],[data-dropown],[data-plan],[data-year],[data-load],[data-mine]");
   if (!b) return;
   const d = b.dataset;
   if ("toggle" in d) { toggle(d.toggle, d.term); if (b.closest("dialog")) $("#detail").close(); }
@@ -1091,6 +1104,7 @@ document.addEventListener("click", async (e) => {
     render();
   }
   else if ("plan" in d) openPlan(d.plan);
+  else if ("year" in d) { st.year = d.year; keepRules(); sync(); $("#sec-credit h2")?.scrollIntoView({ block: "nearest" }); }
   else if ("load" in d) { loadPlan(d.load); $("[data-fill]")?.focus({ preventScroll: true }); }
   else if ("onoff" in d) setTerm(d.onoff, st.off.includes(d.onoff));
   else if ("unfix" in d) {

@@ -746,16 +746,15 @@ test("졸업 학점 점검: 학교가 정한 과목과 고른 과목의 학점�
   assert.deepEqual(base.rows.map((r) => r.state), ["done", "done", "done", "open", "open", "done", "open", "open"]);
   // 고른 과목의 학점이 제 교과에 더해진다
   const some = see({ "2-1": ["물리학", "사회와 문화"], "2-2": ["기하"] }); assert.deepEqual(some.rows.slice(0, 5).map((r) => r.got), [24, 27, 24, 15, 11]); assert.deepEqual([some.total, some.core, some.open.seats], [125, 75, 17]);
-  // 국영수 상한: 50학점이나 전체의 절반이 아니라 81학점(넘은 학점의 절반 더). 네 학기 내내 국영수를 고르면 넘는다
+  // 국영수 상한: 50학점이나 전체의 절반이 아니라 81학점(넘은 학점의 절반 더). 넘는 경우는 아래 상원고로 본다
   const heavy = see({ "2-2": ["기하"], "3-1": ["미적분Ⅱ"], "3-2": ["매체 의사소통"] }); assert.deepEqual([heavy.core, heavy.cap, heavy.core <= heavy.cap], [81, 82, true]);
-  assert.ok(see({ "2-2": ["기하"], "3-1": ["미적분Ⅱ", "주제 탐구 독서"], "3-2": ["매체 의사소통", "미디어 영어"] }).core > 82);
   // 자리를 모두 채웠는데 예술이 모자라면 고른 과목을 바꿔야 한다
   const fill = (avoid) => Object.fromEntries(E.TERMS.filter((t) => rules[t]?.n.length).map((t) => [t, rules[t].n.flatMap((n, g) => E.members(rules[t], g).sort((a, b) => avoid(a) - avoid(b)).slice(0, n))])), art = see(fill((n) => m.area(n) === 6));
   assert.deepEqual([art.open.seats, art.total, art.rows[6].got < 10, art.rows[6].state], [0, 176, true, "swap"]);
   // 모르는 것은 어림하지 않는다: 학점이 없는 학기, 꺼 둔 학기, 그룹에 없는 과목, 1학년을 모를 때
   const { "3-2": _, ...c } = table.c, dim = see({}, offer, { ...table, c }); assert.ok(!dim.sure && dim.unknown.includes("문학과 영상") && dim.open.dim === 5 && dim.rows[3].state === "open" && dim.gymState === "check");
-  const { "3-1": __, ...less } = rules; assert.deepEqual(see({}, offer, table, less).blank, ["3-1"]); assert.deepEqual(see({ "2-1": ["고급 물리학"] }).unknown, ["고급 물리학"]);
-  const { 1: ___, ...later } = table.c, none = see({}, offer, { ...table, c: later }); assert.deepEqual([none.one, none.sure, none.rows[0].got], [false, false, 16]); assert.equal(E.credits(m, empty(), rules, offer, { ...table, c: undefined }), null);
+  const { "3-1": __, ...less } = rules; assert.deepEqual(see({}, offer, table, less).blank, ["3-1"]); assert.deepEqual(see({ "2-1": ["고급 물리학"] }).stray, ["고급 물리학"]);
+  const { 0: ___, ...later } = table.c, none = see({}, offer, { ...table, c: later }); assert.deepEqual([none.one, none.sure, none.rows[0].got], [false, false, 16]); assert.equal(E.credits(m, empty(), rules, offer, { ...table, c: undefined }), null);
   // 자율고는 예술 5학점, 기술·가정 등 12학점
   assert.deepEqual(see({}, { ...offer, kind: "자율고" }).rows.slice(6).map((r) => [r.need, r.state]), [[5, "done"], [12, "open"]]);
   // 챗봇에 묻는 글
@@ -763,10 +762,48 @@ test("졸업 학점 점검: 학교가 정한 과목과 고른 과목의 학점�
   assert.ok(text.includes("국어 24(8), 수학 24(8), 영어 24(8), 사회 12(14), 과학 11(10)") && text.includes("국어·수학·영어 합계 72(82 이하), 체육 6학기(6학기)") && !/undefined|null|NaN/.test(text), text);
 });
 
+test("졸업 학점 점검: 확실하지 않은 과목은 세지 않고, 그 때문에 기준을 채운 것으로 보지 않는다", () => {
+  const at = (q, year) => { const offer = offerOf(q), table = plans[offer.code][year], rules = E.usePlan(m, plans[offer.code], year, {}); return { offer, table, rules, see: (picks = {}, r = rules) => E.credits(m, { ...empty(), ...picks }, r, offer, table) }; };
+  // 상원고 2027: 2학년 1학기에 일본어·중국어·스페인어 중 하나. 둘을 담아도 교과 합계가 늘지 않아야 국영수 상한(81)이 풀리지 않는다
+  const sang = at("상원고", "2027"), core = (n) => m.area(n) < 3, all = empty(); let left = 82 - sang.see().core;
+  for (const t of E.TERMS) sang.rules[t]?.n.forEach((n, g) => { const pool = E.members(sang.rules[t], g), pick = [...pool].sort((a, b) => (left > 0 ? core(b) - core(a) : core(a) - core(b))).slice(0, n); if (g !== sang.rules["2-1"].set["일본어"] || t !== "2-1") { all[t].push(...pick); left -= pick.filter(core).length * 3; } });
+  const one = sang.see({ ...all, "2-1": [...all["2-1"], "일본어"] }), two = sang.see({ ...all, "2-1": [...all["2-1"], "일본어", "중국어"] });
+  assert.ok(one.core > 81 && one.total === 174 && one.open.seats === 0, JSON.stringify([one.core, one.total])); assert.deepEqual([one.coreState, one.cap, one.over], ["over", 81, one.core - 81]);
+  assert.deepEqual([two.coreState, two.cap, two.over, two.end], ["over", 81, one.over, [174, 174]]); assert.deepEqual(two.crowd, [{ t: "2-1", names: ["일본어", "중국어"], max: 1 }]);
+  // 넘친 그룹에 국영수 과목이 있으면, 정리하기 전에는 넘지 않는다고 말하지 않는다. 필수 학점도 넘친 과목으로는 채우지 않는다
+  const hn = at("향남고", "2026"), many = hn.see({ "2-2": ["기하"], "3-1": ["미적분Ⅱ", "주제 탐구 독서"], "3-2": ["매체 의사소통"] }); assert.deepEqual([many.core, many.cap, many.coreState, many.totalState], [78, 82, "done", "hold"]);
+  assert.equal(hn.see({ "2-2": ["기하"], "3-1": ["미적분Ⅱ", "주제 탐구 독서"], "3-2": ["매체 의사소통", "미디어 영어"] }).coreState, "done"); // 75 + 3 + 3 = 81
+  const rest = Object.fromEntries(["2-1", "2-2", "3-1", "3-2"].map((t) => [t, hn.rules[t].n.flatMap((n, i) => [...E.members(hn.rules[t], i)].sort((a, b) => (m.area(a) === 7) - (m.area(b) === 7)).slice(0, n))])), lang = hn.see({ ...rest, "2-1": [...rest["2-1"].filter((n) => n !== "일본어"), "중국어", "일본어"].filter((n, i, l) => l.indexOf(n) === i) });
+  assert.deepEqual([lang.rows[7].got, lang.rows[7].state, lang.end[0]], [15, "hold", 176]); // 하나만 남기면 18학점이 되지만, 정리하기 전에는 채웠다고 하지 않는다
+  // 개성고 2026: 1학년 1학기에 체육1을 다 같이 듣고 운동과 건강도 고르면 같은 학기다
+  const gs = at("개성고", "2026"), { "3-2": _, ...off } = gs.rules; assert.deepEqual([gs.see().gym, gs.see({ "1-1": ["운동과 건강"] }).gym, gs.see({ "1-1": ["운동과 건강"] }, off).gym, gs.see({ "1-1": ["운동과 건강"] }, off).gymState], [6, 6, 5, "check"]);
+  // 향남고 2026: 물리학을 담은 뒤 그룹에서 빼면 세지 않는다
+  const cut = structuredClone(hn.rules), phy = { "2-1": ["물리학"] }; delete cut["2-1"].set["물리학"]; const was = hn.see(phy), now = hn.see(phy, cut);
+  assert.deepEqual([was.rows[4].got, was.end[0], was.cap], [11, 176, 82]); assert.deepEqual([now.rows[4].got, now.end[0], now.cap, now.stray], [8, 176, 82, ["물리학"]]);
+  // 가좌고 2026: 1학년에 고르던 음악을 모두 듣는 과목으로 옮기고 묶음을 지워도 학점이 남는다
+  const gj = at("가좌고", "2026"), g = gj.rules["1-1"].set["음악"], moved = structuredClone(gj.rules); assert.equal(typeof g, "number"); moved["1-1"] = { n: gj.rules["1-1"].n.filter((x, i) => i !== g), set: Object.fromEntries(Object.entries(gj.rules["1-1"].set).filter(([, v]) => v !== g).map(([n, v]) => [n, v > g ? v - 1 : v]).concat([["음악", "fix"]])) };
+  const before = gj.see({ "1-1": ["음악"] }), after = gj.see({}, moved); assert.deepEqual([after.rows[6].got, after.end], [before.rows[6].got, before.end]); assert.equal(before.rows[6].got - gj.see().rows[6].got, 3);
+  // 1학년에 다 같이 배우는 과목을 지우면 빠지고, "1학년에 배웠어요"로 더한 과목은 학점을 모른다
+  const less = structuredClone(hn.rules); delete less["1"].set["정보"]; assert.equal(hn.see({}, less).rows[7].got, 3); less["1"].set["대수"] = "fix"; assert.ok(hn.see({}, less).unknown.includes("대수"));
+  // 창의적 체험활동은 교과 학점이 아니다 (안산강서고 1학년의 "창체 진로")
+  const as = at("안산강서고", "2026").see(); assert.equal(as.other, 0);
+  // 챗봇에 묻는 글에도 세지 않은 것을 적는다
+  const text = E.creditText(sang.see({ "2-1": ["일본어", "중국어", "고급 물리학"] })).join("\n"); assert.ok(text.includes("정한 수보다 많이 담아 세지 않은 그룹: 2학년 1학기 일본어, 중국어 (이 가운데 1과목만 들을 수 있음)") && text.includes("그룹에 없어서 세지 않은 과목: 고급 물리학"), text);
+});
+
+test("그룹 공유 링크에 입학 연도를 담아, 그룹이 같고 학점이 다른 해도 구별한다", () => {
+  for (const q of ["남양고", "오창고", "전남고", "지평고"]) {
+    const code = offerOf(q).code, rules = E.usePlan(m, plans[code], "2027", {}), got = E.decodeShare(m, E.encodeShare(code, rules, "2027")); assert.equal(got.year, "2027"); assert.deepEqual(got.rules, rules);
+    assert.deepEqual(E.planNow(m, plans[code], got.rules, got.year).year, "2027"); assert.equal(E.planNow(m, plans[code], got.rules).years.length, 2, "연도를 모르면 두 해를 모두 돌려준다");
+    const old = E.decodeShare(m, E.encodeShare(code, rules)); assert.ok(old && !("year" in old)); assert.deepEqual(old.rules, rules); // 연도가 없는 예전 링크
+  }
+  assert.equal("year" in E.decodeShare(m, E.encodeShare("7530879", { "2-1": one("물리학", "화학") }, "아무 말")), false);
+});
+
 test("졸업 학점 점검: 전국 편제표의 학점이 과목과 맞물리고, 3년 합계가 174학점 안팎이다", () => {
   const school = new Map(m.schools.map((x) => [x[3], x])); let sure = 0, exact = 0; assert.equal(ref.areas.length, ref.extras.length);
   for (const [code, years] of Object.entries(plans)) for (const [year, p] of Object.entries(years)) {
-    for (const [t, [base, ...odd]] of Object.entries(p.c || {})) if (t !== "1") { const all = new Set(p.t[t].flatMap((g, k) => (k ? g.slice(1) : g))); assert.ok([base, ...odd.map((x) => x[0])].every((c) => c >= 0 && c <= 12) && odd.every((x) => x.slice(1).every((i) => all.has(i))), `${code} ${year} ${t}`); }
+    for (const [t, [base, ...odd]] of Object.entries(p.c || {})) if (t !== "0") { const all = new Set(p.t[t].flatMap((g, k) => (k ? g.slice(1) : g))); assert.ok([base, ...odd.map((x) => x[0])].every((c) => c >= 0 && c <= 12) && odd.every((x) => x.slice(1).every((i) => all.has(i))), `${code} ${year} ${t}`); }
     const rules = E.usePlan(m, years, year, {}); if (!["2-1", "2-2", "3-1", "3-2"].some((t) => rules[t])) continue;
     const o = E.schoolOffer(m, school.get(code)), r = E.credits(m, empty(), rules, o, p); if (!r?.sure) continue;
     sure++; exact += r.total + r.open.low === 174; assert.ok(r.total + r.open.low >= 145 && r.total + r.open.high <= 195, `${school.get(code)[0]} ${year} ${r.total + r.open.low}`);

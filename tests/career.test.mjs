@@ -342,7 +342,7 @@ test("과목을 적게 고르거나 고르지 않았을 때", () => {
   const one = V.careerSection(gyeongju({ home: "" }, { "2-1": ["생명과학"], "2-2": [], "3-1": [] })), t = strip(one); assert.match(t, /고른 과목이 1개뿐이에요\. 과목을 하나만 더 담아도 결과가 크게 달라질 수 있어요/); assert.ok(one.indexOf("1개뿐이에요") < one.indexOf('class="graph"')); assert.ok(cards(one).every((c) => c.big === "1/1 과목 일치" && !c.text.includes("100%"))); assert.match(t, /과목을 5개 이상 고르면 다른 계열에서도/);
   assert.match(strip(V.careerSection(gyeongju({}, { "2-2": [], "3-1": ["미적분Ⅱ", "물질과 에너지"] }))), /고른 과목이 4개뿐이에요/); assert.doesNotMatch(strip(V.careerSection(gyeongju())), /개뿐이에요/);
   for (const [plan, word] of [[{ "2-1": [], "2-2": [], "3-1": [] }, /직접 선택한 과목이 아직 없어요/], [{ "2-1": [], "2-2": [], "3-1": ["생명과학 실험"] }, /모두 분석에서 빠져서 견줄 수 없어요/]]) { const html = V.careerSection(gyeongju({}, plan)); assert.match(html, word); assert.doesNotMatch(html, /class="near"|class="radial|homecard/, "순위를 지어내지 않는다"); }
-  assert.match(V.careerSection(gyeongju({ home: "", tab: "dept" })), /희망 학과를 고르면 볼 수 있어요/); assert.equal(V.careerSection(gyeongju({ offer: null, home: "" })), "");
+  assert.match(V.careerSection(gyeongju({ home: "", tab: "dept", opened: new Set(["career-all"]) })), /희망 학과를 고르면 볼 수 있어요/, "전체 학과를 펼친 채 희망 학과를 지워도 멈추지 않는다"); assert.equal(V.careerSection(gyeongju({ offer: null, home: "" })), "");
 });
 
 test("정한 수를 넘거나 그룹에 없거나 순서가 어긋난 계획이면 결과보다 먼저 알린다", () => {

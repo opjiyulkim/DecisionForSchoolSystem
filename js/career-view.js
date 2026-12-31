@@ -120,17 +120,19 @@ function homeCard(ctx, a) {
 }
 
 // ---------- 더 찾아보기 ----------
-const line = (a, x) => (a.byDept ? `${pct(x.score)} <small>공통 ${x.count}과목</small>` : `${x.count}/${a.mine.total} <small>과목 일치</small>`);
+const line = (a, x) => (a.byDept ? pct(x.score) : `${x.count}/${a.mine.total}`);
+/** 짧은 목록의 숫자가 무엇인지는 줄마다 적지 않고 위에 한 번만 적습니다 */
+const legendOf = (ctx, a) => `동그라미 안은 전체 학과에서의 순위, 오른쪽은 ${a.byDept ? `${esc(ctx.home)}${end(ctx.home, "과/와")} 과목 유사도` : "고른 과목 중 관련된 과목 수"}예요.`;
 const small = (a, x) => `<li style="--a:${tint(x.area)}"><button type="button" data-career="${esc(x.name)}" data-f="more|${esc(x.name)}"><span class="rk"><span class="sr">순위 </span>${x.rank}</span><b>${esc(x.name)}</b>${tag(x.area)}<span class="big">${line(a, x)}</span></button></li>`;
 function farther(ctx, a) {
   if (!a.byDept && a.mine.total < FEW) return `<p class="soft farther">과목을 ${FEW}개 이상 고르면 다른 계열에서도 찾아볼 수 있어요.</p>`; // 적게 고르면 거의 모든 학과가 절반 넘게 겹칩니다
   const area = ctx.home ? ctx.index.byName.get(ctx.home)?.area : "", groups = elsewhere(a.all, { area, shown: a.rows.map((x) => x.name), score: a.score }), what = a.byDept ? "유사도가 50% 이상인" : "고른 과목의 절반 이상이 겹치는";
-  return `<div class="farther"><h3>${area ? "다른 계열에서 찾아보기" : "계열마다 더 찾아보기"}</h3>${groups.length ? `<p class="soft">위 목록에 없는 학과 가운데 ${what} 곳을 계열마다 두 곳까지 골랐어요. 순위는 전체 학과에서의 순위예요.</p><ul class="mores">${groups.flatMap((g) => g.rows).map((x) => small(a, x)).join("")}</ul>` : `<p class="soft">위 목록 밖에는 ${what} ${area ? "다른 계열 " : ""}학과가 없어요.</p>`}</div>`;
+  return `<div class="farther"><h3>${area ? "다른 계열에서 찾아보기" : "계열마다 더 찾아보기"}</h3>${groups.length ? `<p class="soft">위 목록에 없는 학과 가운데 ${what} 곳을 계열마다 두 곳까지 골랐어요. ${legendOf(ctx, a)}</p><ul class="mores">${groups.flatMap((g) => g.rows).map((x) => small(a, x)).join("")}</ul>` : `<p class="soft">위 목록 밖에는 ${what} ${area ? "다른 계열 " : ""}학과가 없어요.</p>`}</div>`;
 }
 /** 전체 학과 목록. 펼쳤을 때만 그립니다 */
 export function everyDept(ctx, a = analyze(ctx)) {
   const areas = Object.keys(AREAS).filter((x) => a.all.some((r) => r.area === x)), on = areas.includes(ctx.area) ? ctx.area : "", list = a.all.filter((r) => !on || r.area === on), none = ctx.index.n - a.all.length - (ctx.home && (a.byDept || a.mine.home?.count) ? 1 : 0);
-  return `<div class="areas" role="group" aria-label="계열별로 보기">${["", ...areas].map((x) => `<button type="button" data-area="${x}" data-f="area|${x}" aria-pressed="${x === on}"${x ? ` style="--a:${tint(x)}"` : ""}>${x || "전체"}</button>`).join("")}</div><ul class="mores">${list.map((x) => small(a, x)).join("")}</ul><p class="soft">${on ? `${on} 계열 ${list.length}곳이에요. 순위는 전체 학과에서의 순위예요.` : `겹치는 과목이 있는 ${list.length}곳이에요.`}${!on && none ? ` 겹치는 과목이 없는 ${none}곳은 뺐어요.` : ""}</p>`;
+  return `<div class="areas" role="group" aria-label="계열별로 보기">${["", ...areas].map((x) => `<button type="button" data-area="${x}" data-f="area|${x}" aria-pressed="${x === on}"${x ? ` style="--a:${tint(x)}"` : ""}>${x || "전체"}</button>`).join("")}</div><p class="soft">${on ? `${on} 계열 ${list.length}곳이에요.` : `겹치는 과목이 있는 ${list.length}곳이에요.${none ? ` 겹치는 과목이 없는 ${none}곳은 뺐어요.` : ""}`} ${legendOf(ctx, a)}</p><ul class="mores">${list.map((x) => small(a, x)).join("")}</ul>`;
 }
 
 /** 계산 방법. 지금 보이는 학과들의 실제 값을 함께 적습니다 */
@@ -160,7 +162,7 @@ export function careerSection(ctx) {
   const graph = (size) => radial(rows, hub, { say, score, size }), present = Object.keys(AREAS).filter((x) => rows.some((r) => r.area === x));
   const legend = `<div class="legend2"><p>${byDept ? "선이 굵을수록 두 학과의 관련 과목 구성이 많이 겹쳐요." : "선이 굵을수록 내가 고른 과목이 많이 포함돼요."} ${[0.25, 0.5, 1].map((x) => `<span class="thick"><i style="height:${thick(x)}px"></i>${x * 100}%</span>`).join("")}</p><p>동그라미 안의 숫자는 순위예요. 1위부터 시계 방향으로 놓았고, 거리와 방향에는 다른 뜻이 없어요. 색은 계열이에요. ${present.map((x) => tag(x)).join("")}</p></div>`;
   const more = !a.more.length ? "" : `<p class="soft tie">${rows.at(-1).rank}위와 점수가 같은 학과가 ${a.more.length}곳 더 있어요: ${a.more.slice(0, 8).map((n) => `<button type="button" class="link" data-career="${esc(n)}" data-f="tie|${esc(n)}">${esc(n)}</button>`).join(", ")}${a.more.length > 8 ? " 등. 아래 전체 학과에서 모두 볼 수 있어요." : ""}</p>`;
-  const all = `<details class="fold" data-more="career-all" id="career-all"${ctx.opened.has("career-all") ? " open" : ""}><summary>전체 학과 결과 보기 <small>${a.all.length}곳</small></summary><div class="inside">${ctx.opened.has("career-all") ? everyDept(ctx, a) : ""}</div></details>`;
+  const all = !rows.length ? "" : `<details class="fold" data-more="career-all" id="career-all"${ctx.opened.has("career-all") ? " open" : ""}><summary>전체 학과 결과 보기 <small>${a.all.length}곳</small></summary><div class="inside">${ctx.opened.has("career-all") ? everyDept(ctx, a) : ""}</div></details>`;
   return `<section id="sec-career"><div class="sec-head"><div><h2>다른 진로도 알아보기</h2><p>지금까지 고른 과목을 살려서 생각해 볼 수 있는 학과를 찾아요. 과목만 견준 결과라, 어떤 학과가 나에게 맞는지는 알려 주지 못해요.</p></div></div>
     <div class="tabs big">${tabs}</div>${tools}${byDept || !ctx.offer ? "" : basis(ctx, a)}${!rows.length ? `<p class="none">${none}</p>` : `${homeCard(ctx, a)}
     <div class="graph">${graph("wide")}${graph("mid")}${graph("mini")}${rows.length > 4 ? `<p class="mini soft">노선도에는 앞의 4곳만 그렸어요. 아래 목록에 ${rows.length}곳이 있어요.</p>` : ""}</div>${legend}

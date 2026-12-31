@@ -257,7 +257,7 @@ let spying = 0;
 function spy() {
   spying = 0;
   const nav = $("#jumps"), live = PARTS.map(([id]) => document.getElementById(id)).filter(Boolean), end = innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
-  if (nav.hidden || !live.length) return;
+  if (!nav || nav.hidden || !live.length) return; // 새로고침하면 바로가기를 만들기 전에도 스크롤이 움직입니다
   const on = (end && scrollY > 0 ? live.at(-1) : live.filter((e) => e.getBoundingClientRect().top < 120).at(-1))?.id || "";
   if (nav.dataset.on === on) return;
   nav.dataset.on = on;

@@ -1,4 +1,6 @@
 import * as E from "./engine.js";
+import * as C from "./career.js";
+import { outlook } from "./outlook.js";
 
 const BOT = "https://app.baze.co/public/chatbots/silly-stonebraker-0up1bqvu";
 const KEY = "subject-guide";
@@ -18,6 +20,9 @@ let plans = {}; // 교육청에 올라온 학교 편제표. 화면을 먼저 그
 let loaded = Promise.resolve(); // 편제표 자료를 다 불러왔거나 불러오지 못한 때
 let demo = ""; // "예시로 둘러보기"로 연 학교. 학교를 직접 고르면 지웁니다
 let now = null; // 지금 그룹이 그 편제표와 같으면 어느 입학 연도의 것인지 (E.planNow)
+let careers = null; // 학과별 과목 묶음과 과목의 무게. 자료를 불러올 때 한 번만 만듭니다
+let way = ""; // "다른 진로도 알아보기"에서 고른 탭: dept(희망 학과 기준), mine(내 선택 과목 기준). 비어 있으면 희망 학과가 있을 때 dept
+const also = { fixed: false, auto: false }; // 내 선택 과목 기준에 함께 셀 것: 학교가 정한 과목, 추천으로 담은 과목
 const emptyPlan = () => Object.fromEntries(E.TERMS.map((t) => [t, []]));
 const active = () => E.TERMS.filter((t) => !st.off.includes(t));
 const opened = new Set();
@@ -92,13 +97,16 @@ function sync(save = true) {
 }
 
 // 학과를 바꾸면 이전 학과 추천으로 담은 과목은 빼고, 견주어 볼 대학도 새 학과에 맞춥니다. 직접 담은 과목은 남깁니다.
+/** 희망 학과를 name으로 바꾸면 견주어 볼 대학이 어떻게 되는지. 셈만 하고 바꾸지 않습니다 */
+const moveUniv = (name) => (name && lastDept && name !== lastDept ? E.moveTargets(targets, st.targets, model.ref.departments.find((d) => d.name === name)) : null);
+
 function setDept(name) {
   if (st.dept !== name) {
     st.plan = E.dropAuto(st.plan, st.auto);
     st.auto = [];
     dropParked(); // 꺼 둔 학기에 남은 추천도 이전 학과의 것입니다
-    if (name && lastDept && name !== lastDept) {
-      const moved = E.moveTargets(targets, st.targets, model.ref.departments.find((d) => d.name === name));
+    const moved = moveUniv(name);
+    if (moved) {
       st.targets = moved.ids;
       notice = { ...moved, mine: [...E.planned(st.plan)] };
     }
@@ -220,13 +228,13 @@ function render() {
   const root = $("#result");
   [["#c-school", offer], ["#c-dept", dept], ["#c-target", chosen.length]].forEach(([id, on]) => $(id).closest(".field").classList.toggle("done", !!on));
   if (!offer) {
-    root.innerHTML = `${mineNote()}<div class="start"><div><h2>학교를 고르면 과목 노선이 이어져요</h2><p>전국 고등학교 ${model.schools.length.toLocaleString()}곳의 ${model.year}학년도 2학년 시간표에서 우리 학교에 열리는 과목을 찾아, 희망 학과까지 가는 순서를 보여 드려요.</p><button type="button" class="btn main" data-example>예시로 둘러보기</button></div><div class="demo" inert>${mapSvg("과학", { has: (n) => !model.byName.get(n)?.adv }, new Set(["물리학", "역학과 에너지", "화학"]), new Set(), undefined, ...(innerWidth > 860 ? [] : [122, 112]))}</div></div>`;
+    root.innerHTML = `${mineNote()}<div class="start"><div><h2>학교를 고르면 과목 노선이 이어져요</h2><p>전국 고등학교 ${model.schools.length.toLocaleString()}곳의 ${model.year}학년도 2학년 시간표에서 우리 학교에 열리는 과목을 찾아, 희망 학과까지 가는 순서를 보여 드려요.</p><button type="button" class="btn main" data-example>예시로 둘러보기</button></div><div class="demo" inert>${mapSvg("과학", { has: (n) => !model.byName.get(n)?.adv }, new Set(["물리학", "역학과 에너지", "화학"]), new Set(), undefined, ...(innerWidth > 860 ? [] : [122, 112]))}</div></div>${careerSection()}`;
     return;
   }
   const focus = document.activeElement?.dataset?.f;
   settle();
   const recs = E.recommend(model, { offer, dept, targets: chosen, rules: st.rules });
-  root.innerHTML = mineNote() + board(recs) + creditSection() + compare() + mapSection(recs);
+  root.innerHTML = mineNote() + board(recs) + creditSection() + compare() + mapSection(recs) + careerSection();
   if (focus) root.querySelector(`[data-f="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -610,10 +618,162 @@ function mapSection(recs) {
     ${m.loose.length ? `<p class="loose">순서와 관계없이 들을 수 있는 과목: ${links(m.loose)}</p>` : ""}${m.late.length ? `<p class="loose">${tab} 선택 과목을 여럿 배운 뒤에 듣는 고급 과목: ${links(m.late)}</p>` : ""}</section>`;
 }
 
-function info(name) {
+// ---------- 다른 진로도 알아보기 ----------
+// 셈은 career.js(학과끼리, 학교와 관계없음)와 outlook.js(우리 학교에서 고를 수 있는지)가 하고, 여기서는 보여 주기만 합니다.
+
+const holding = () => (offer ? C.splitPlan(E.planned(st.plan), st.auto, E.planned(E.withFixed(st.plan, st.rules, offer)), [...E.COMMON, ...model.ref.subjects.filter((s) => s.type === "공통").map((s) => s.name)]) : C.splitPlan([], [], []));
+const byMine = (h = holding()) => C.byPicks(careers, C.picksOf(h, also), { dept: st.dept });
+/** 무엇을 견줬는지: "직접 고른", "직접 고른·학교가 정한" */
+const kindsOf = (h) => [h.own.length && "직접 고른", also.fixed && h.fixed.length && "학교가 정한", also.auto && h.auto.length && "추천으로 담은"].filter(Boolean).join("·");
+const pct = (x) => (x >= 1 ? "100%" : x > 0 ? `${Math.min(Math.max(x * 100, 0.1), 99.9).toFixed(1)}%` : "0%"); // 모두 겹칠 때만 100%, 하나도 겹치지 않을 때만 0%로 적습니다
+const deptLinks = (names) => names.map((n) => `<button type="button" class="link" data-career="${esc(n)}">${esc(n)}</button>`).join(", ");
+const wideOf = (x) => Math.round((2 + 12 * x) * 10) / 10; // 노선도의 선 굵기
+
+/** 가운데 역에서 학과로 갈라지는 환승 노선도. 왼쪽에 앞 순위를, 오른쪽에 뒤 순위를 두어 아래 목록과 자리가 같습니다. 글자와 숫자는 목록과 같은 것(line)을 씁니다 */
+function careerSvg(rows, hub, sub, score, line) {
+  const W = 960, half = Math.ceil(rows.length / 2), GAP = 78, H = half * GAP + 14, mid = H / 2, box = Math.max(132, [...hub].length * 17 + 34), tall = Math.max(half * 20 + 18, 62);
+  const stops = rows.map((r, i) => {
+    const left = i < half, side = left ? -1 : 1, n = left ? half : rows.length - half, k = (left ? i : i - half) - (n - 1) / 2; // k: 가운데에서 몇 줄 떨어졌는지
+    const x0 = W / 2 + (side * box) / 2, y0 = mid + k * 20, y = mid + k * GAP, x1 = x0 + side * (12 + ((n - 1) / 2 - Math.abs(k)) * 14), x2 = x1 + side * Math.abs(y - y0), x = W / 2 + side * 262;
+    return { path: `<path d="M${x0} ${y0}H${x1}L${x2} ${y}H${x}" fill="none" stroke="var(--ink)" stroke-width="${wideOf(score(r))}" stroke-linejoin="round" stroke-linecap="round"/>`,
+      stop: `<g class="stn" data-career="${esc(r.name)}"><rect x="${left ? 0 : x - 20}" y="${y - 26}" width="${left ? x + 20 : W - x + 20}" height="52" fill="transparent"/><circle cx="${x}" cy="${y}" r="14" stroke-width="4" fill="#fff" stroke="var(--ink)"/><text class="rk" x="${x}" y="${y + 5}" text-anchor="middle">${r.rank}</text>
+        <text class="nm" x="${x + side * 24}" y="${y - 3}" text-anchor="${left ? "end" : "start"}">${esc(r.name)}</text><text class="sm" x="${x + side * 24}" y="${y + 16}" text-anchor="${left ? "end" : "start"}">${line(r)} · ${pct(score(r))}</text></g>` };
+  });
+  return `<svg viewBox="0 0 ${W} ${H}">${stops.map((x) => x.path).join("")}<g class="hub"><rect x="${(W - box) / 2}" y="${mid - tall / 2}" width="${box}" height="${tall}" rx="14" fill="var(--sign)" stroke="var(--ink)" stroke-width="4"/>
+    <text class="nm" x="${W / 2}" y="${mid - 1}" text-anchor="middle">${esc(hub)}</text><text class="sm" x="${W / 2}" y="${mid + 18}" text-anchor="middle">${sub}</text></g>${stops.map((x) => x.stop).join("")}</svg>`;
+}
+
+function careerSection() {
+  if (!careers || (!offer && !dept)) return "";
+  const on = way || (dept ? "dept" : "mine"), h = holding(), byDept = on === "dept", r = byDept ? C.nearest(careers, st.dept) : byMine(h), us = esc(st.dept);
+  const tabs = [["dept", "희망 학과 기준"], ["mine", "내 선택 과목 기준"]].map(([id, text]) => `<button type="button" data-way="${id}" data-f="way|${id}" aria-pressed="${on === id}" style="--c:var(--ink)">${text}</button>`).join("");
+  const score = (x) => (byDept ? x.score : x.rate), line = (x) => (byDept ? `공통 ${x.count}과목` : `${r.total}과목 중 ${x.count}과목`);
+  const add = byDept || !offer ? "" : `<div class="terms with"><span>함께 셀 과목</span><div>${[["fixed", "학교가 정한 과목"], ["auto", "추천으로 담은 과목"]].map(([k, text]) => `<button type="button" data-with="${k}" data-f="with|${k}" aria-pressed="${also[k] && !!h[k].length}"${h[k].length ? "" : " disabled"}><i aria-hidden="true">✓</i>${text} (${h[k].length})</button>`).join("")}</div></div>`;
+  const notes = [], out = byDept ? [] : [...r.unknown, ...r.unrelated], joined = byDept ? [] : [...r.from].filter(([c, list]) => C.LANGUAGE.includes(c) && list.length > 1);
+  if (!byDept) {
+    if (out.length) notes.push(`학과 자료에 없는 미분류 ${out.length}과목은 빼고 셌어요: ${out.map(esc).join(", ")}`);
+    for (const [c, list] of joined) notes.push(`${esc(list.join(", "))}${E.josa(list.at(-1), "은/는").slice(-1)} 언어가 달라도 「${c}」 하나로 셌어요.`);
+    if (r.total && also.fixed && h.fixed.length) notes.push("학교가 정한 과목은 우리 학교 학생이 모두 들어요. 체육을 학기마다 들어야 해서, 넣고 세면 스포츠 쪽 학과가 앞에 오기 쉬워요.");
+    if (r.total && r.total < 5) notes.push(`견준 과목이 ${r.total}개뿐이라 과목을 하나만 더 담아도 순서가 크게 달라질 수 있어요.`);
+    const home = dept && r.all.find((x) => x.name === st.dept);
+    if (home && !r.rows.includes(home)) notes.unshift(`지금 희망 학과인 ${us}${E.josa(st.dept, "은/는").slice(-1)} ${home.rank}위예요 (${line(home)}).`);
+    else if (dept && r.total && !home) notes.unshift(`지금 희망 학과인 ${us}의 관련 과목은 견준 과목 가운데 없어요.`);
+  }
+  if (r.more.length) {
+    const text = `${r.rows.at(-1).rank}위와 점수가 같은 학과가 ${r.more.length}곳 더 있어요`;
+    notes.push(r.more.length < 11 ? `${text}: ${deptLinks(r.more)}` : `<details data-more="career-more"${opened.has("career-more") ? " open" : ""}><summary>${text}</summary>${deptLinks(r.more)}</details>`);
+  }
+  const lead = !r.rows.length ? "" : byDept ? `안내서의 학과 ${careers.n}개를 모두 견주어, ${us}${E.josa(st.dept, "과/와").slice(-1)} 관련 과목이 많이 겹치는 차례로 골랐어요. 학교와는 관계없는 결과예요.`
+    : `${kindsOf(h)} ${r.total}과목이 관련 과목에 많이 들어 있는 차례예요. 안내서의 학과 ${careers.n}개를 모두 견줬어요.`;
+  const none = byDept ? (dept ? "이 학과와 관련 과목이 겹치는 학과가 없어요." : "희망 학과를 고르면 볼 수 있어요. 아직 정하지 못했으면 \"내 선택 과목 기준\"으로 찾아보세요.")
+    : !offer ? "학교를 고르고 과목을 담으면 볼 수 있어요."
+      : out.length ? "고른 과목이 학과 자료에 없어서 견줄 수 없어요. 다른 과목도 담아 보세요."
+        : `직접 고른 과목이 아직 없어요. 위에서 과목을 담으면 볼 수 있어요.${h.auto.length || h.fixed.length ? " 아래에서 다른 과목을 켜도 볼 수 있어요." : ""}`;
+  const some = (names, count) => `${esc(names.slice(0, 3).join(", "))}${names.length > 3 ? ` 등${count ? ` ${names.length}과목` : ""}` : ""}`, called = (c) => (C.LANGUAGE.includes(c) ? r.from.get(c).join("·") : c); // 묶어 센 언어는 내가 고른 과목 이름으로
+  const list = r.rows.map((x) => `<li><button type="button" data-career="${esc(x.name)}" data-f="career|${esc(x.name)}"><span class="rk"><span class="sr">순위 </span>${x.rank}</span>
+    <span class="who"><b>${esc(x.name)}</b> <span class="tag">${esc(x.area)}</span>${x.name === st.dept ? " <em>희망 학과</em>" : ""}</span><span class="pct">${pct(score(x))}</span>
+    <span class="meter" style="--got:${pct(score(x))}" aria-hidden="true"></span><span class="hit">${line(x)}${byDept ? (x.score >= 1 ? ", 관련 과목 구성이 똑같아요" : "") : `, 가중 일치율 ${pct(x.share)}${dept && x.name !== st.dept ? `, ${us}${E.josa(st.dept, "과/와").slice(-1)} 유사도 ${pct(x.near)}` : ""}`}</span>
+    <span class="what">${byDept ? some(x.shared) : x.count < r.total ? `들어 있지 않은 과목: ${some(r.used.filter((c) => !x.shared.includes(c)).map(called), true)}` : "견준 과목이 모두 들어 있어요"}</span></button></li>`).join("");
+  const widths = [0.25, 0.5, 1].map((x) => `<li><i class="w" style="height:${wideOf(x)}px"></i>${x * 100}%</li>`).join("");
+  return `<section id="sec-career"><div class="sec-head"><div><h2>다른 진로도 알아보기</h2><p>관련 과목이 겹치는 학과를 찾아봐요. 과목만 견준 결과라서, 어떤 학과가 나에게 맞는지는 알려 주지 못해요.</p></div></div>
+    <div class="tabs">${tabs}</div>${!r.rows.length ? `<p class="basis">${none}</p>${add}` : `${add}<p class="basis">${lead}</p>
+    <div class="map lines" aria-hidden="true">${careerSvg(r.rows, byDept ? st.dept : "내 선택 과목", byDept ? "희망 학과" : `${r.total}과목`, score, line)}</div>
+    <ul class="legend lines"><li>선 굵기: ${byDept ? "과목 유사도" : "선택 과목 일치율"}</li>${widths}<li>동그라미 안의 숫자: 순위</li></ul>
+    <ol class="near" style="--rows:${Math.ceil(r.rows.length / 2)}">${list}</ol>`}${notes.length ? `<ul class="left-out">${notes.map((x) => `<li>${x}</li>`).join("")}</ul>` : ""}${careerHow(byDept, r)}</section>`;
+}
+
+/** 계산 방법. 지금 보이는 1위 학과의 실제 숫자를 예로 듭니다 */
+function careerHow(byDept, r) {
+  const f = (x) => (Math.round(x * 100) / 100).toFixed(2), top = r.rows[0], often = [...careers.df].sort((a, b) => b[1] - a[1])[0], seldom = top?.shared[0] || [...careers.df].sort((a, b) => a[1] - b[1])[0][0];
+  const w = (c) => `${esc(c)}(${careers.df.get(c)}개 학과) ${f(careers.idf.get(c))}`, sum = (list) => list.reduce((a, c) => a + careers.idf.get(c), 0);
+  const p = byDept && top && C.parts(careers, careers.byName.get(st.dept).items, careers.byName.get(top.name).items), name = top && esc(top.name);
+  const show = !top ? "" : byDept ? `<li>지금 1위인 ${name}: 공통 ${top.count}과목의 무게 합 ${f(p.dot)} ÷ √(${esc(st.dept)} ${f(p.a)} × ${name} ${f(p.b)}) = ${pct(top.score)}</li>`
+    : `<li>지금 1위인 ${name}: 선택 과목 일치율은 ${top.count} ÷ ${r.total} = ${pct(top.rate)}, 가중 일치율은 겹치는 과목의 무게 합 ${f(sum(top.shared))} ÷ 견준 과목의 무게 합 ${f(sum(r.used))} = ${pct(top.share)}</li>`;
+  return `<details class="how" data-more="career-how"${opened.has("career-how") ? " open" : ""}><summary>어떻게 계산했나요?</summary><ul>
+    <li>서울특별시교육청교육연구정보원의 선택 과목 안내서가 학과마다 적어 둔 관련 과목만 견줬어요. 성적이나 검사 결과는 쓰지 않아요.</li>
+    <li>여러 학과에 나오는 과목은 작게, 몇몇 학과에만 나오는 과목은 크게 세요. 과목의 무게 = ln(전체 학과 수 ÷ 그 과목이 나오는 학과 수)이고, ln은 자연로그예요. 예: ${[...new Set([often[0], seldom])].map(w).join(", ")}</li>
+    <li>희망 학과 기준: 두 학과에 함께 나오는 과목의 무게를 더하고, 두 학과의 과목 무게로 나눠요. 구성이 똑같으면 100%, 겹치는 과목이 없으면 0%예요.</li>
+    <li>내 선택 과목 기준: 견준 과목 가운데 그 학과의 관련 과목이 몇 개인지 세요. 개수가 같으면 무게로 센 가중 일치율이 큰 학과를, 그것도 같으면 희망 학과와 비슷한 학과를 앞에 둬요. 관련 과목이 많은 학과일수록 많이 겹치기 쉬워요.</li>
+    ${show}<li>점수가 모두 같으면 같은 순위로 두고 가나다순으로 적어요. 제2외국어는 어느 언어든, 몇 개를 고르든 하나로 세요. 1학년 공통 과목은 모두가 배워서 넣지 않아요.</li>
+    <li>계산은 이 기기에서만 하고, 고른 과목을 밖으로 보내지 않아요.</li></ul></details>`;
+}
+
+/** 지금 쓰는 편제표 한 해치. 그룹은 같은데 학점이 다른 해가 있어 어느 해인지 모르면 null */
+function tableNow() {
+  const all = now ? planYears().map((y) => plans[st.school][y]) : [];
+  return all.length && all.every((p) => JSON.stringify(p.c) === JSON.stringify(all[0].c)) ? all[0] : null;
+}
+
+/** 학과 설명 창. 보여 주기만 하고 계획, 희망 학과, 대학을 바꾸지 않습니다 */
+function career(name) {
+  const me = careers.byName.get(name), h = holding(), home = st.dept && st.dept !== name ? st.dept : "", held = [...h.own, ...h.auto, ...h.fixed], part = C.compareItems(careers, name, home, held);
+  const link = (n) => (offer && model.byName.has(n) ? `<button type="button" class="link" data-info="${esc(n)}" data-from="${esc(name)}">${esc(n)}</button>` : esc(n)), join = (list) => list.join(", ");
+  const shown = (c) => (C.LANGUAGE.includes(c) ? esc(c) : link(c)), has = new Set(part.have);
+  const same = home && C.nearest(careers, home, { k: careers.n }).all.find((x) => x.name === name), pick = byMine(h), hit = pick.all.find((x) => x.name === name);
+  const facts = [home && ["과목 유사도", `${esc(home)}${E.josa(home, "과/와").slice(-1)} ${same ? `${pct(same.score)} (공통 ${same.count}과목)` : "겹치는 과목이 없어요"}`],
+    pick.total && ["선택 과목", `${kindsOf(h)} ${pick.total}과목 중 ${hit ? `${hit.count}과목이 관련 과목 (${pct(hit.rate)}, 가중 일치율 ${pct(hit.share)})` : "관련 과목이 없어요"}`]].filter(Boolean);
+  const mine = [["own", "직접 고른 과목"], ["auto", "추천으로 담은 과목"], ["fixed", "학교가 정한 과목"]].map(([k, text]) => [text, h[k].filter((n) => has.has(careers.canon(n)))]).filter((x) => x[1].length);
+  const parts = [
+    !st.dept && ["희망 학과와 공통으로 관련된 과목", 0, "<p>희망 학과를 고르면 볼 수 있어요.</p>"],
+    home && [`${esc(home)}${E.josa(home, "과/와").slice(-1)} 공통으로 관련된 과목`, part.shared.length, part.shared.length ? `<p>${join(part.shared.map((c) => (has.has(c) ? `<span class="has">${shown(c)} ✓</span>` : shown(c))))}</p>${part.shared.some((c) => has.has(c)) ? "<small>✓는 내 계획에 있는 과목이에요.</small>" : ""}` : "<p>없어요.</p>"],
+    ["내가 이미 담은 관련 과목", part.have.length, mine.length ? mine.map(([text, list]) => `<p><span class="kindof">${text}</span> ${join(list.map((n) => (C.LANGUAGE.includes(careers.canon(n)) ? `${link(n)}(${careers.canon(n)})` : link(n))))}</p>`).join("") : `<p>${offer ? "아직 없어요." : "학교를 고르고 과목을 담으면 볼 수 있어요."}</p>`],
+    [home ? "새롭게 연관되는 과목" : "아직 담지 않은 관련 과목", part.fresh.length, part.fresh.length ? `<p>${join(part.fresh.map(shown))}</p>${home ? `<small>${esc(home)}의 관련 과목에는 없고, 아직 담지 않은 과목이에요.</small>` : ""}` : `<p>없어요.${home ? ` 이 학과의 관련 과목은 모두 ${esc(home)}에도 있거나 이미 담은 과목이에요.` : ""}</p>`],
+    ...(offer ? seatParts(part.rest, link) : [["우리 학교에서 고를 수 있는 학기", 0, "<p>학교를 고르면 볼 수 있어요.</p>"]]),
+  ].filter(Boolean);
+  const d = $("#detail");
+  d.className = "career";
+  d.innerHTML = `<h3 id="d-title" tabindex="-1">${esc(name)}</h3><p class="lead">${esc(me.area)} 계열, 관련 과목 ${me.items.length}개${name === st.dept ? ". 지금 희망 학과예요." : ""}</p>${facts.length ? `<dl>${facts.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl>` : ""}
+    <ol class="cr">${parts.map(([title, n, body]) => `<li><h4>${title}${n ? ` <small>${n}</small>` : ""}</h4>${body}</li>`).join("")}</ol>
+    <p class="warnline">관련 과목은 안내서가 학과와 이어 놓은 과목이에요. 대학이 정한 권장과목이 아니니, 대학별 권장과목은 "견주어 볼 대학"에서 따로 확인하세요.</p>
+    <div class="acts">${name === st.dept ? "" : `<button type="button" class="btn" data-move="${esc(name)}">희망 학과로 ${st.dept ? "바꾸기" : "정하기"}</button>`}<button type="button" class="btn quiet" data-close>닫기</button></div>`;
+  if (!d.open) d.showModal();
+  d.scrollTop = 0;
+  $("#d-title").focus({ preventScroll: true });
+}
+
+/** 아직 담지 않은 관련 과목을 우리 학교에서 언제 고를 수 있는지와 주의할 점. 편제표(계획)와 시간표(실제 수업)를 나눠 적고, 열린다고 단정하지 않습니다 */
+function seatParts(rest, link) {
+  const table = tableNow(), look = rest.map((c) => ({ c, lang: C.LANGUAGE.includes(c), ...outlook(model, careers.members(c), { plan: st.plan, rules: st.rules, offer, table, past: shelved() }) }));
+  const spots = new Map(), order = new Set(), over = [], blank = E.TERMS.filter((t) => t[0] !== "1" && !st.rules[t]), put = (map, k, v) => map.set(k, [...(map.get(k) || []), v]);
+  for (const x of look) for (const p of x.places) {
+    const key = `${p.t}|${p.g}`, at = spots.get(key) || spots.set(key, { ...p, list: [] }).get(key);
+    at.list.push({ text: x.lang ? `${esc(x.c)}(${p.names.map(link).join(", ")})` : link(x.c), credit: p.credit });
+    for (const o of p.order) order.add(o);
+    if (p.over) over.push(x.c);
+  }
+  const places = [...spots.values()].sort((a, b) => E.TERMS.indexOf(a.t) - E.TERMS.indexOf(b.t) || a.g - b.g), where = (p) => `${E.TERM_LABEL[p.t]} ${E.groupName(model, st.rules[p.t], p.g)}`;
+  const taught = new Map(), lost = look.filter((x) => !x.places.length && !x.taught.length).map((x) => x.c);
+  for (const x of look) if (!x.places.length) for (const t of x.taught) put(taught, t, x.lang ? esc(x.c) : link(x.c));
+  const rows = places.map((p) => {
+    const one = p.list.every((x) => x.credit && x.credit === p.list[0].credit) ? `, 과목마다 ${p.list[0].credit}학점` : "";
+    return `<li><b>${esc(where(p))}</b> <small>${p.max}과목을 고르는 그룹${p.left ? (p.left < p.max ? `, ${p.left}과목 더 고를 수 있음` : "") : ", 다 고름"}${one}</small><p>${p.list.map((x) => `${x.text}${!one && x.credit ? ` ${x.credit}학점` : ""}`).join(", ")}</p></li>`;
+  });
+  for (const [t, list] of taught) rows.push(`<li><b>${model.year}학년도 ${E.TERM_LABEL[t]} 시간표에만 있음</b> <small>${st.rules[t] ? "선택 그룹에는 없어서 고를 수 있는지 학교에 확인해야 해요" : "선택 그룹을 넣지 않아 몇 과목을 고르는지는 몰라요"}</small><p>${list.join(", ")}</p></li>`);
+  const basis = st.example ? "둘러보기용으로 지어낸 그룹 기준이에요. 실제 편제와 달라요." : now ? `${planName()}(학교의 계획) 기준이에요. 실제로 열리는지는 학교에 확인하세요.` : Object.keys(st.rules).some((t) => t !== "1") ? "내가 넣은 선택 그룹 기준이에요. 실제로 열리는지는 학교에 확인하세요." : `편제표가 없어서 ${model.year}학년도 2학년 시간표로 찾았어요. 고를 수 있는지는 학교에 확인하세요.`;
+  const notes = [...places.filter((p) => p.full.length).map((p) => `${esc(where(p))}은 ${p.max}과목을 다 골랐어요(${esc(p.full.join(", "))}). 여기서 새로 담으려면 그만큼 빼야 해요.`), ...[...order].map(esc),
+    over.length && `${esc(over.join(", "))}: 담으면 국어·수학·영어 학점이 졸업 기준의 상한을 넘어요. 졸업 학점 점검에서 확인하세요.`,
+    lost.length && `${now ? "편제표와 시간표" : "선택 그룹과 시간표"}에서 찾지 못한 과목: ${esc(lost.join(", "))}. ${blank.some((t) => t[0] === "3") ? "3학년에 열릴 수도 있으니 학교에 확인하세요." : "온라인학교 등으로 들을 수 있는지 학교에 물어보세요."}`,
+    blank.length && `${say(blank)}는 선택 그룹이 없거나 꺼 두어서 ${blank.some((t) => t[0] === "3") ? "고를 수 있는지 알 수 없어요" : "시간표만 봤어요"}.`].filter(Boolean);
+  return [[`우리 학교${now ? " 편제표" : ""}에서 고를 수 있는 학기`, 0, !rest.length ? "<p>관련 과목을 모두 담았어요.</p>" : `<p class="base">${basis}</p>${rows.length ? `<ul class="spots">${rows.join("")}</ul>` : "<p>아직 담지 않은 관련 과목을 찾지 못했어요.</p>"}`],
+    ["순서, 선택 그룹, 학점에서 주의할 점", 0, notes.length ? `<ul class="cares">${notes.map((x) => `<li>${x}</li>`).join("")}</ul>` : "<p>지금 계획에서 찾은 것은 없어요. 신청하기 전에 편제표를 다시 확인하세요.</p>"]];
+}
+
+/** 희망 학과를 바꾸기 전에 무엇이 달라지는지 보여 주고 한 번 더 묻습니다 */
+function askMove(name) {
+  const h = holding(), moved = moveUniv(name), all = E.TERMS.flatMap((t) => st.parked[t]?.auto || []).length, d = $("#detail");
+  const rows = [h.own.length && `직접 고른 ${h.own.length}과목은 그대로 있어요.`, h.auto.length && `${st.dept ? `${esc(st.dept)} ` : ""}추천으로 담은 ${h.auto.length}과목은 계획에서 빠져요: ${esc(h.auto.join(", "))}. 바꾼 뒤에 "추천대로 담기"를 누르면 새로 담을 수 있어요.`, all && "꺼 둔 학기에 추천으로 담은 과목도 빠져요.",
+    moved?.swapped.length && `견주어 볼 대학이 바뀌어요: ${moved.swapped.map(([a, b]) => `${esc(a)} → ${esc(b)}`).join(", ")}`, moved?.dropped.length && `견주어 볼 대학에서 빠져요: ${esc(moved.dropped.join(", "))}`, st.targets.length && !moved?.swapped.length && !moved?.dropped.length && "견주어 볼 대학은 그대로예요."].filter(Boolean);
+  if (!rows.length) rows.push("담은 과목과 고른 대학이 없어서 희망 학과만 바뀌어요.");
+  d.innerHTML = `<h3 id="d-title" tabindex="-1">희망 학과를 ${st.dept ? "바꿀까요" : "정할까요"}?</h3><p class="lead"><b>${st.dept ? `${esc(st.dept)} → ` : ""}${esc(name)}</b></p><ul class="cares">${rows.map((x) => `<li>${x}</li>`).join("")}</ul>
+    <div class="acts"><button type="button" class="btn main" data-movego="${esc(name)}">${st.dept ? "바꾸기" : "정하기"}</button><button type="button" class="btn" data-career="${esc(name)}">그대로 두기</button></div>`;
+  d.scrollTop = 0;
+  $("#d-title").focus({ preventScroll: true });
+}
+
+function info(name, from = "") {
   const s = model.byName.get(name), t = offer.terms(name);
   const noRank = ["체육", "예술", "교양"].includes(s.group) || (["사회", "과학"].includes(s.group) && s.type === "융합");
-  const link = (list) => list.map((n) => (model.byName.has(n) ? `<button type="button" class="link" data-info="${esc(n)}">${esc(n)}</button>` : esc(n))).join(", ");
+  const link = (list) => list.map((n) => (model.byName.has(n) ? `<button type="button" class="link" data-info="${esc(n)}"${from ? ` data-from="${esc(from)}"` : ""}>${esc(n)}</button>` : esc(n))).join(", ");
   const why = E.recommend(model, { offer, dept, targets: chosen, rules: st.rules }).find((r) => r.name === name)?.reasons;
   const place = E.TERMS.find((x) => st.plan[x].includes(name)), fixed = E.TERMS.filter((x) => E.fixedIn(st.rules, x).includes(name)), learned = E.learned(st.rules).includes(name), first = !learned && E.learned(st.rules, offer).includes(name);
   const inRule = E.TERMS.filter((x) => typeof E.groupOf(st.rules[x], name) === "number");
@@ -655,7 +815,7 @@ function info(name) {
   d.className = "";
   d.innerHTML = `<h3 id="d-title" data-about="${esc(name)}">${esc(name)}</h3>${s.about ? `<p class="about">${esc(s.about)}</p>` : ""}<dl>${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl>
     <div class="acts">${learned ? `<button type="button" class="btn" data-learned="${esc(name)}">1학년에 배우는 과목에서 빼기</button>` : fixed.length ? `<button type="button" class="btn" data-unfix="${esc(name)}">모두 듣는 과목에서 빼기</button>` : place ? `<button type="button" class="btn" data-toggle="${esc(name)}" data-term="${place}">계획에서 빼기</button>`
-      : spots.map((x) => `<button type="button" class="btn main" data-toggle="${esc(name)}" data-term="${x}">${E.TERM_LABEL[x]}에 담기</button>`).join("")}<button type="button" class="btn" data-asksubject="${esc(name)}">챗봇에게 묻기</button><button type="button" class="btn quiet" data-close>닫기</button></div>`;
+      : spots.map((x) => `<button type="button" class="btn main" data-toggle="${esc(name)}" data-term="${x}">${E.TERM_LABEL[x]}에 담기</button>`).join("")}<button type="button" class="btn" data-asksubject="${esc(name)}">챗봇에게 묻기</button>${from ? `<button type="button" class="btn" data-career="${esc(from)}">${esc(from)}로 돌아가기</button>` : ""}<button type="button" class="btn quiet" data-close>닫기</button></div>`;
   if (!d.open) d.showModal();
   d.scrollTop = 0; // 다른 과목의 설명으로 넘어가면 처음부터 보입니다
 }
@@ -1068,12 +1228,23 @@ function toggle(name, term) {
 
 document.addEventListener("click", async (e) => {
   if (justDragged) return;
-  if (e.target === $("#detail")) return !$("#detail").className && $("#detail").close(); // 그룹이나 질문을 고치다가 바깥을 눌러 잃지 않게
-  const b = e.target.closest("[data-toggle],[data-info],[data-back],[data-hush],[data-jump],[data-fill],[data-clear],[data-copy],[data-print],[data-tab],[data-untarget],[data-close],[data-example],[data-rule],[data-ask],[data-asksubject],[data-askgo],[data-share],[data-sharecopy],[data-sharesend],[data-import],[data-learned],[data-unfix],[data-onoff],[data-undo],[data-addtext],[data-chip],[data-num],[data-kind],[data-put],[data-addgroup],[data-delgroup],[data-split],[data-saverule],[data-norule],[data-dropown],[data-plan],[data-year],[data-load],[data-mine]");
+  if (e.target === $("#detail")) return ["", "career"].includes($("#detail").className) && $("#detail").close(); // 그룹이나 질문을 고치다가 바깥을 눌러 잃지 않게
+  const b = e.target.closest("[data-toggle],[data-career],[data-way],[data-with],[data-move],[data-movego],[data-info],[data-back],[data-hush],[data-jump],[data-fill],[data-clear],[data-copy],[data-print],[data-tab],[data-untarget],[data-close],[data-example],[data-rule],[data-ask],[data-asksubject],[data-askgo],[data-share],[data-sharecopy],[data-sharesend],[data-import],[data-learned],[data-unfix],[data-onoff],[data-undo],[data-addtext],[data-chip],[data-num],[data-kind],[data-put],[data-addgroup],[data-delgroup],[data-split],[data-saverule],[data-norule],[data-dropown],[data-plan],[data-year],[data-load],[data-mine]");
   if (!b) return;
   const d = b.dataset;
   if ("toggle" in d) { toggle(d.toggle, d.term); if (b.closest("dialog")) $("#detail").close(); }
-  else if ("info" in d) info(d.info);
+  else if ("info" in d) info(d.info, d.from);
+  else if ("career" in d) career(d.career);
+  else if ("way" in d) { way = d.way; render(); }
+  else if ("with" in d) { also[d.with] = !also[d.with]; render(); }
+  else if ("move" in d) askMove(d.move);
+  else if ("movego" in d) {
+    $("#detail").close();
+    $("#q-dept").value = d.movego;
+    setDept(d.movego);
+    $("#sec-plan h2")?.scrollIntoView({ block: "start" });
+    $("[data-fill]")?.focus({ preventScroll: true });
+  }
   else if ("back" in d) { Object.assign(st, back); sync(); }
   else if ("hush" in d) showOrder([]);
   else if ("jump" in d) { // 교과 단추 줄은 스크롤하면 위에 붙으므로, 붙은 뒤의 자리로 한 번 더 맞춥니다
@@ -1182,6 +1353,7 @@ async function start() {
   const [ref, schools] = files;
   model = E.createModel(ref, schools);
   targets = E.allTargets(ref);
+  careers = C.careerIndex(ref);
   combos();
   const shared = () => (location.hash.startsWith("#g=") ? location.hash.slice(3) : "");
   const address = shared() || !location.hash.includes("=") ? "" : location.hash.slice(1);

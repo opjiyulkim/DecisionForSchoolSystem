@@ -152,6 +152,24 @@ svg .off text { fill: #6b6f76; font-weight: 500; }
 .legend .solid i, .legend .dotted i { width: 29px; height: 0; border: 0; border-top: 6px solid var(--c); border-radius: 3px; background: none; } .legend .dotted i { border-top-style: dotted; border-radius: 0; }
 .loose { margin: 10px 0 0; color: var(--soft); } .free { margin: 0 0 12px; font-weight: 600; }
 
+/* 다른 진로도 알아보기: 가운데 역에서 학과로 갈라지는 환승 노선도와, 자리가 같은 목록. 색은 교과를 뜻하므로 선은 검은색 하나만 쓰고 굵기로 점수를 나타냅니다 */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.basis { margin: 0 0 12px; } .terms.with { margin: 4px 0 14px; } .terms button:disabled { opacity: .55; }
+.map.lines { padding: 18px 8px; } .map.lines svg { width: 100%; max-width: 960px; margin: 0 auto; } .lines .nm { font-size: 17px; font-weight: 750; } .lines .sm { font-size: 14px; font-weight: 500; fill: var(--soft); } .lines .rk { font-size: 14px; font-weight: 800; stroke: none; } .hub text { stroke: none; } .hub .sm { fill: var(--ink); }
+.legend.lines { gap: 4px 16px; } .legend .w { width: 34px; border: 0; border-radius: 99px; background: var(--ink); }
+.near { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(var(--rows), auto); grid-auto-flow: column; gap: 0 28px; border-top: 6px solid var(--ink); }
+.near li { border-bottom: 1px solid var(--line); min-width: 0; }
+.near button { width: 100%; height: 100%; border: 0; background: none; padding: 12px 4px; text-align: left; display: grid; grid-template-columns: 30px 1fr auto; grid-template-rows: auto auto auto 1fr; gap: 2px 12px; align-items: baseline; line-height: 1.4; } .near button:hover { background: var(--paper); } .near button:hover b { text-decoration: underline; text-underline-offset: 4px; }
+.near .rk { width: 28px; height: 28px; border-radius: 50%; border: 4px solid var(--ink); background: #fff; display: grid; place-items: center; font-size: .82rem; font-weight: 800; line-height: 1; align-self: start; }
+.near b { font-size: 1.08rem; font-weight: 750; } .tag { color: var(--soft); font-size: .9rem; margin-left: 4px; } .who em { font-style: normal; font-size: .82rem; font-weight: 700; background: var(--sign); border-radius: 3px; padding: 2px 6px; margin-left: 4px; white-space: nowrap; } .pct { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.near .meter, .near .hit, .near .what { grid-column: 2 / -1; } .near .hit { font-size: .94rem; } .near .what { color: var(--soft); font-size: .92rem; }
+.meter { display: block; height: 8px; margin: 3px 0 4px; border-radius: 99px; background: linear-gradient(var(--ink), var(--ink)) no-repeat left / var(--got) 100% var(--line); }
+.how { margin-top: 14px; } .how summary { padding: 6px 0; font-weight: 700; } .how ul { margin: 4px 0 0; padding-left: 20px; max-width: 58em; font-size: .94rem; } .how li + li { margin-top: 5px; }
+dialog.career { width: min(640px, calc(100vw - 32px)); } dialog.career dl { margin: 12px 0 16px; } dialog.career p { margin: 0 0 4px; }
+.cr { list-style: none; margin: 0 0 16px; padding: 0; counter-reset: cr; } .cr > li { counter-increment: cr; position: relative; padding: 12px 0 10px 38px; border-top: 1px solid var(--line); }
+.cr > li::before { content: counter(cr); position: absolute; left: 0; top: 11px; width: 26px; height: 26px; border-radius: 50%; border: 4px solid var(--ink); display: grid; place-items: center; font-size: .8rem; font-weight: 800; line-height: 1; } .cr h4 { margin: 0 0 4px; font-size: 1.05rem; font-weight: 800; } .cr h4 small { color: var(--soft); font-weight: 600; } .cr small { color: var(--soft); font-size: .9rem; } .base { color: var(--soft); font-size: .94rem; } .kindof { color: var(--soft); margin-right: 4px; } .has { white-space: nowrap; } .has .link { white-space: normal; }
+.spots { list-style: none; margin: 8px 0 0; padding: 0; } .spots li + li { margin-top: 10px; } .spots small { display: block; } .cares { margin: 4px 0 12px; padding-left: 18px; } .cares li + li { margin-top: 5px; } .cr .cares { margin-bottom: 0; }
+
 .notes { border-top: 6px solid var(--ink); margin: 60px 0 0; padding: 22px 0 60px; color: var(--soft); font-size: .94rem; }
 .notes h2 { font-size: 1.1rem; color: var(--ink); } .notes ul { padding-left: 20px; margin: 10px 0 16px; max-width: 52em; } .notes li + li { margin-top: 4px; } .notes a { color: var(--ink); } .notes summary { font-weight: 700; color: var(--ink); padding: 6px 0; }
 
@@ -223,6 +241,8 @@ dialog.wide[open] { display: flex; flex-direction: column; overflow: hidden; }
   .term, .term:last-child { padding: 0 0 26px 30px; }
   .term::before, .term:last-child::before { left: 5px; right: auto; top: 12px; bottom: -8px; width: 8px; height: auto; } .term:last-child::before { bottom: 0; } .term::after { left: -5px; }
   .term > header { padding: 0 0 10px; }
+  /* 좁은 화면에서는 노선도 대신 목록이 한 노선이 됩니다 */
+  .lines { display: none; } .near { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-flow: row; border-top: 0; margin: 6px 0 0; } .near li { position: relative; } .near li::before { content: ""; position: absolute; left: 14px; top: 0; bottom: -1px; width: 8px; background: var(--ink); } .near li:first-child::before { top: 22px; } .near li:last-child::before { bottom: auto; height: 22px; } .near li:only-child::before { display: none; } .near .rk { position: relative; }
   .credits li { grid-template-columns: 1fr auto; } .credits .bar { order: 3; } .credits .num { order: 4; text-align: right; }
   #sec-plan [data-fill], #sec-plan [data-ask] { width: 100%; } #sec-plan .btn.quiet { padding: 10px 7px; }
 }
@@ -230,7 +250,7 @@ dialog.wide[open] { display: flex; flex-direction: column; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 @media print {
   .tick i, .st, .note, .slots i, .term::before, .term::after { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  body { background: #fff; font-size: 11pt; } .top { background: none; padding: 0; } .bot, .setup, .acts, .tabs, .terms, .official, .order, #order, .warns .link, #sec-plan .sec-head p, .term header .link, .ask, .more, .term details, #sec-map, .btn, .sub:not(.on) { display: none !important; }
+  body { background: #fff; font-size: 11pt; } .top { background: none; padding: 0; } .bot, .setup, .acts, .tabs, .terms, .official, .order, #order, .warns .link, #sec-plan .sec-head p, .term header .link, .ask, .more, .term details, #sec-map, #sec-career, .btn, .sub:not(.on) { display: none !important; }
   .paper { display: block; margin: 0 0 4pt; font-weight: 700; } .fixed button::before { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .tick { grid-template-columns: 24px 1fr; padding: 3pt 0; min-height: 0; } .why { grid-column: 2; text-align: left; }
   h2, h3, h4, .sec-head { break-after: avoid; } section { margin: 14pt 0; } .board, .board:has(> :nth-child(2n+4):last-child) { grid-template-columns: repeat(2, 1fr); overflow: visible; } .target, .sub { break-inside: avoid; } .notes { margin-top: 10pt; padding: 8pt 0; }

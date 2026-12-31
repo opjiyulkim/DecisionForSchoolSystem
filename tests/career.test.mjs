@@ -360,6 +360,7 @@ test("고를 수 있는 만큼 다 고른 계획은 분모와 분자가 같다 (
   const html = V.careerSection(ctx), t = strip(html), big = Object.fromEntries(cards(html).map((c) => [c.name, c.big.split(" ")[0]]));
   assert.match(t, /직접 선택한 20과목을 모두 분석했어요/); assert.match(t, /현재 희망 학과 항공우주공학과 공학 13\/13 과목 일치 분석한 20과목 중 13과목이 관련 과목이에요\. 매체 의사소통, 도시의 미래 탐구 외 5과목은 대신 고를 관련 과목이 없어서 세지 않았어요\. 내 계획 전체로는 관련 과목 22개 중 17개를 들어요\. 많이 겹치는 순으로는 119개 학과 가운데 8위예요/);
   assert.deepEqual(big, { 교통공학과: "15/15", 토목공학과: "15/15", 건축공학과: "15/16", 건축학과: "15/16", 도시공학과: "14/16", 융합학과: "14/14", "과학 교과 교육과": "13/14", 환경공학과: "13/16" });
+  assert.deepEqual(graph(html, "wide").lines.map((l) => l.w), Object.values(big).map((x) => V.thick(x.split("/").reduce((a, b) => a / b))), "선 굵기도 적은 숫자와 같은 비율이다");
   assert.deepEqual(cards(html).map((c) => c.name), names(C.byPicks(X, held.own, { dept: "항공우주공학과" })), "순위는 분모와 관계없이 그대로다"); assert.match(cards(html)[2].text, /관련 과목이 아닌 것: 행성우주과학 관련 과목 24개 중 19개가 내 계획에 있어요/); assert.match(cards(html)[0].text, /나머지 5과목은 대신 고를 관련 과목이 없었어요/);
   assert.match(t, /15\/16 관련 과목을 고를 수 있던 16자리 중 15자리에서 골랐다는 뜻이에요/); assert.match(strip(V.careerDialog(ctx, "성악과")), /1\/8 선택 과목 일치/, "관련이 적은 학과까지 후하게 나오지 않는다"); assert.doesNotMatch(t, wrong);
   // 편제표마다 관련 과목을 가장 많이 고른 계획을 만들면 늘 n/n이고, 분모는 겹친 수보다 작거나 분석한 수보다 크지 않다

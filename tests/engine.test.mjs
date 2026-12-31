@@ -737,6 +737,44 @@ test("한 묶음에 같은 과목이 두 번 적힌 원본은 알려 주고, 어
   assert.equal(all.length, told.length + 2);
 });
 
+test("졸업 학점 점검: 학교가 정한 과목과 고른 과목의 학점을 교과별로 더해 필수 이수 학점과 견준다", () => {
+  const offer = offerOf("향남고"), table = plans[offer.code]["2026"], rules = E.usePlan(m, plans[offer.code], "2026", {}), see = (picks = {}, o = offer, t = table, r = rules) => E.credits(m, { ...empty(), ...picks }, r, o, t);
+  // 향남고 2026년 입학생 원본(PDF)의 지정 과목을 손으로 더한 값: 국어 8+4+4+4+4, 수학 8+4+4+4+4, 영어 8+4+4+4+4, 사회 6+6, 과학 6+2, 체육 2×6, 예술 3+3(음악, 미술), 기타 3+3(정보, 한문)
+  const base = see(); assert.deepEqual(base.rows.map((r) => r.got), [24, 24, 24, 12, 8, 12, 6, 6]);
+  assert.deepEqual([base.total, base.open, base.core, base.cap, base.gym, base.sure], [116, { seats: 20, low: 60, high: 60, dim: 0 }, 72, 82, 6, true]); // 다 채우면 176학점이라 국영수는 81 + 2의 절반
+  assert.deepEqual(base.rows.map((r) => r.need), [8, 8, 8, 14, 10, 10, 10, 16]); assert.equal(base.rows.reduce((a, r) => a + r.need, 0), 84);
+  assert.deepEqual(base.rows.map((r) => r.state), ["done", "done", "done", "open", "open", "done", "open", "open"]);
+  // 고른 과목의 학점이 제 교과에 더해진다
+  const some = see({ "2-1": ["물리학", "사회와 문화"], "2-2": ["기하"] }); assert.deepEqual(some.rows.slice(0, 5).map((r) => r.got), [24, 27, 24, 15, 11]); assert.deepEqual([some.total, some.core, some.open.seats], [125, 75, 17]);
+  // 국영수 상한: 50학점이나 전체의 절반이 아니라 81학점(넘은 학점의 절반 더). 네 학기 내내 국영수를 고르면 넘는다
+  const heavy = see({ "2-2": ["기하"], "3-1": ["미적분Ⅱ"], "3-2": ["매체 의사소통"] }); assert.deepEqual([heavy.core, heavy.cap, heavy.core <= heavy.cap], [81, 82, true]);
+  assert.ok(see({ "2-2": ["기하"], "3-1": ["미적분Ⅱ", "주제 탐구 독서"], "3-2": ["매체 의사소통", "미디어 영어"] }).core > 82);
+  // 자리를 모두 채웠는데 예술이 모자라면 고른 과목을 바꿔야 한다
+  const fill = (avoid) => Object.fromEntries(E.TERMS.filter((t) => rules[t]?.n.length).map((t) => [t, rules[t].n.flatMap((n, g) => E.members(rules[t], g).sort((a, b) => avoid(a) - avoid(b)).slice(0, n))])), art = see(fill((n) => m.area(n) === 6));
+  assert.deepEqual([art.open.seats, art.total, art.rows[6].got < 10, art.rows[6].state], [0, 176, true, "swap"]);
+  // 모르는 것은 어림하지 않는다: 학점이 없는 학기, 꺼 둔 학기, 그룹에 없는 과목, 1학년을 모를 때
+  const { "3-2": _, ...c } = table.c, dim = see({}, offer, { ...table, c }); assert.ok(!dim.sure && dim.unknown.includes("문학과 영상") && dim.open.dim === 5 && dim.rows[3].state === "open" && dim.gymState === "check");
+  const { "3-1": __, ...less } = rules; assert.deepEqual(see({}, offer, table, less).blank, ["3-1"]); assert.deepEqual(see({ "2-1": ["고급 물리학"] }).unknown, ["고급 물리학"]);
+  const { 1: ___, ...later } = table.c, none = see({}, offer, { ...table, c: later }); assert.deepEqual([none.one, none.sure, none.rows[0].got], [false, false, 16]); assert.equal(E.credits(m, empty(), rules, offer, { ...table, c: undefined }), null);
+  // 자율고는 예술 5학점, 기술·가정 등 12학점
+  assert.deepEqual(see({}, { ...offer, kind: "자율고" }).rows.slice(6).map((r) => [r.need, r.state]), [[5, "done"], [12, "open"]]);
+  // 챗봇에 묻는 글
+  const text = E.askText(m, { offer, dept: dept("기계공학과"), plan: { ...empty(), "2-1": ["물리학"] }, rules, credit: see({ "2-1": ["물리학"] }) });
+  assert.ok(text.includes("국어 24(8), 수학 24(8), 영어 24(8), 사회 12(14), 과학 11(10)") && text.includes("국어·수학·영어 합계 72(82 이하), 체육 6학기(6학기)") && !/undefined|null|NaN/.test(text), text);
+});
+
+test("졸업 학점 점검: 전국 편제표의 학점이 과목과 맞물리고, 3년 합계가 174학점 안팎이다", () => {
+  const school = new Map(m.schools.map((x) => [x[3], x])); let sure = 0, exact = 0; assert.equal(ref.areas.length, ref.extras.length);
+  for (const [code, years] of Object.entries(plans)) for (const [year, p] of Object.entries(years)) {
+    for (const [t, [base, ...odd]] of Object.entries(p.c || {})) if (t !== "1") { const all = new Set(p.t[t].flatMap((g, k) => (k ? g.slice(1) : g))); assert.ok([base, ...odd.map((x) => x[0])].every((c) => c >= 0 && c <= 12) && odd.every((x) => x.slice(1).every((i) => all.has(i))), `${code} ${year} ${t}`); }
+    const rules = E.usePlan(m, years, year, {}); if (!["2-1", "2-2", "3-1", "3-2"].some((t) => rules[t])) continue;
+    const o = E.schoolOffer(m, school.get(code)), r = E.credits(m, empty(), rules, o, p); if (!r?.sure) continue;
+    sure++; exact += r.total + r.open.low === 174; assert.ok(r.total + r.open.low >= 145 && r.total + r.open.high <= 195, `${school.get(code)[0]} ${year} ${r.total + r.open.low}`);
+    for (const x of r.rows) assert.ok(x.got <= x.limit + 0.01 && (x.state !== "swap"), `${school.get(code)[0]} ${year} ${x.name}`); // 아무것도 고르지 않았으면 고른 과목 탓이 아니다
+  }
+  assert.ok(sure > 1800 && exact / sure > 0.8, `${sure} ${exact}`);
+});
+
 test("비워 둔 학기에는 원본을 보고 확인한 까닭이 있고, 표에 적힌 대로의 초안을 함께 둔다", () => {
   const at = (q, year) => E.planRules(m, plans[offerOf(q).code][year]), sum = "표에 적힌 대로 더하면";
   // 배곧고 원본(PDF): 스포츠 문화(1), 택4 21과목(3학점), 택1(2), 택1(2) → 17학점. 고르는 수가 적게 적혔다

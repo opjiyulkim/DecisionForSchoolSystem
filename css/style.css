@@ -130,6 +130,14 @@ h2 { font-size: 1.6rem; font-weight: 800; letter-spacing: -.03em; margin: 0; lin
 .st.done { color: var(--ok); } .st.done::before, .st.later::before { background: currentColor; } .st.later { color: #8a4a06; } .st.open { color: #1a4fb3; } .st.check { color: #8a4a06; }
 .req p, .target > p { margin: 3px 0 0; color: var(--soft); font-size: .92rem; } .target > p { margin-top: 10px; }
 
+.credits { list-style: none; margin: 0 0 6px; padding: 0; border-top: 6px solid var(--ink); }
+.credits li { display: grid; grid-template-columns: 11.5em 1fr 7.2em 8em; gap: 4px 16px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.credits b { font-weight: 650; line-height: 1.35; } .credits .st { justify-self: end; }
+.bar { position: relative; height: 18px; background: linear-gradient(var(--line), var(--line)) no-repeat left / var(--need) 100%; border-radius: 3px; } /* 회색은 필수, 안쪽 색은 담은 학점 */
+.bar i { position: absolute; left: 0; top: 4px; bottom: 4px; width: var(--got); background: var(--c); border-radius: 2px; } .bar::after { content: ""; position: absolute; left: var(--need); top: -2px; bottom: -2px; width: 2px; margin-left: -2px; background: var(--ink); }
+.num { font-weight: 500; color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; } .num strong { color: var(--ink); font-weight: 800; } .st.bad { color: var(--bad); }
+#sec-credit .notes { margin: 12px 0 0; padding-left: 20px; color: var(--soft); font-size: .92rem; } #sec-credit > .tip { margin: 12px 0 0; }
+
 .tabs { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-bottom: 12px; }
 .tabs button { border: 0; border-bottom: 5px solid transparent; background: none; padding: 7px 0 5px; font-weight: 600; color: var(--soft); }
 .tabs button[aria-pressed="true"] { border-color: var(--c); color: var(--ink); font-weight: 750; }
@@ -215,6 +223,7 @@ dialog.wide[open] { display: flex; flex-direction: column; overflow: hidden; }
   .term, .term:last-child { padding: 0 0 26px 30px; }
   .term::before, .term:last-child::before { left: 5px; right: auto; top: 12px; bottom: -8px; width: 8px; height: auto; } .term:last-child::before { bottom: 0; } .term::after { left: -5px; }
   .term > header { padding: 0 0 10px; }
+  .credits li { grid-template-columns: 1fr auto; } .credits .bar { order: 3; } .credits .num { order: 4; text-align: right; }
   #sec-plan [data-fill], #sec-plan [data-ask] { width: 100%; } #sec-plan .btn.quiet { padding: 10px 7px; }
 }
 @media (max-width: 340px) { dialog dl { grid-template-columns: 1fr; gap: 2px; } dialog dd + dt { margin-top: 10px; } }

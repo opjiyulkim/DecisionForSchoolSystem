@@ -120,11 +120,51 @@ def join(picks):
 MAX_GROUPS = 10  # 앱에서 한 학기에 만들 수 있는 그룹 수 (js/engine.js 와 같게)
 
 
+def priced(row, fix, read):
+    """한 학기의 {과목: 학점}. 모르는 학점은 0이고, 같은 과목에 다른 학점이 적혀 있으면 모르는 것으로 봅니다. 적는 방식은 read_plans.py의 coins와 같습니다"""
+    coin = row[5]
+    out = {}
+
+    def put(names, c):
+        c = float(c or 0)
+        for n in names:
+            out[n] = c if out.get(n, c) == c else 0
+
+    if coin:
+        first, *rest = coin.split(";")
+        for names, c in zip(fix, first.split("|")):
+            put(names, c)
+        for (_, group), c in zip(row[1], rest):
+            names, each = read(group), c.split("|")
+            if len(each) == 1:
+                put(names, c)
+            else:  # 학점이 섞인 묶음은 이름을 다듬은 뒤에도 과목 수가 같을 때만 차례대로 잇습니다
+                for n, x in zip(names, each if len(names) == len(each) else [0] * len(names)):
+                    put([n], x)
+    return out
+
+
+def matches(total, fix, picks, cost):
+    """더한 학점이 학교가 적은 학기 합계(total)와 같은지. 합계가 없거나, 모르는 학점이나 섞인 학점이 있으면 견줄 수 없으므로 그대로 둡니다"""
+    sure = lambda names: 0 not in (cost.get(n, 0) for n in names)
+    if not total or not all(sure(g) and len({cost[n] for n in g}) == 1 for _, g in picks) or not sure(fix):
+        return True
+    return abs(sum(cost[n] for n in fix) + sum(n * cost[g[0]] for n, g in picks) - float(total)) < 0.01
+
+
+def packed(cost, number):
+    """{과목: 학점} → [가장 많은 학점, [다른 학점, 과목 번호…], …]. 0은 모르는 학점입니다"""
+    whole = lambda c: int(c) if c == int(c) else c
+    base = Counter(cost.values()).most_common(1)[0][0]
+    return [whole(base), *([whole(c), *(number(n) for n, x in cost.items() if x == c)] for c in sorted(set(cost.values()) - {base}))]
+
+
 def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
     """{학교 코드: {입학 연도: {"f": 원본 파일 번호, "t": {학기: [[모두 듣는 과목], [고르는 수, 과목, …], …]}, "swap": [[번갈아 듣는 두 과목], …], "many": 1, "note": 조건,
     "x": {비워 둔 학기: [까닭, [모두 듣는 과목], [고르는 수, 과목, …], …]}, "w": {학기: 조심할 점}}}} 과 앱에 없던 과목 이름을 돌려줍니다. 과목은 번호로 적습니다.
     학기 "1"은 1학년에 다 같이 배우는 과목이고, many는 학과마다 표가 다른 학교, note는 학교가 표 옆에 적은 고르는 조건입니다.
-    x에는 원본에 적힌 대로의 묶음도 함께 둡니다(고르는 수를 모르면 0). 학기가 ""이면 그 해의 표를 통째로 쓰지 못한 것입니다."""
+    x에는 원본에 적힌 대로의 묶음도 함께 둡니다(고르는 수를 모르면 0). 학기가 ""이면 그 해의 표를 통째로 쓰지 못한 것입니다.
+    "c": {학기: [가장 많은 학점, [다른 학점, 과목…], …]}은 과목마다의 학점이고, "one"은 1학년에 다 같이 배우는 [(과목들, 학점, 학기)]입니다(공통 과목 포함, 모르면 없음)."""
     names, order = Names([s["name"] for s in subjects], fixes, keep), {s["name"]: i for i, s in enumerate(subjects)}
     shared = {s["name"] for s in subjects if s["type"] == "공통"}
     with open(path, encoding="utf-8-sig", newline="") as f:
@@ -146,14 +186,14 @@ def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
     many = set()  # 학과나 과정마다 표가 따로 있는 학교. 보통과(일반계) 표만 들어 있습니다
     said = {}
     with open(gaps, encoding="utf-8-sig", newline="") as f:
-        blank = [[*r[:5], *r[6:8], "", r[8], "", "", r[5]] for r in list(csv.reader(f))[1:]]
-    for _, school, code, year, sem, fix, pick, _, source, mixed, care, lost_ in [*([*r, ""] for r in rows), *blank]:
+        blank = [[*r[:5], *r[6:8], "", r[8], "", "", "", r[5]] for r in list(csv.reader(f))[1:]]
+    for _, school, code, year, sem, fix, pick, total, source, mixed, care, coin, lost_ in [*([*r, ""] for r in rows), *blank]:
         if (source, school) in note:
             said[code, source] = note[source, school]
         if mixed:
             many.add(code)
         fix, pick = fix.replace("<->", "↔"), pick.replace("<->", "↔")
-        tables[code, year, source][sem] = (list(fixed(fix)), groups(pick), care, lost_, doubles(pick))
+        tables[code, year, source][sem] = (list(fixed(fix)), groups(pick), care, lost_, doubles(pick), coin, total)
         for x in [*tables[code, year, source][sem][0], *(g for _, g in tables[code, year, source][sem][1])]:
             names.learn(x)
     names.ready()
@@ -161,6 +201,7 @@ def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
     out, counts = defaultdict(dict), Counter()
     for (code, year, source), table in tables.items():
         terms, swap, past, gap, care = {}, [], [], {}, {}
+        price, one, whole = {}, [], "1-1" in table and "1-2" in table
         if "" in table:
             gap[""] = [table[""][3]]
         if "+" in table:
@@ -173,6 +214,7 @@ def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
             pair = {s: [read(x) for x in table[s][0]] for s in (f"{grade}-1", f"{grade}-2") if s in table}
             for at, sem in enumerate(pair):
                 fix, picks = [], [(n, read(g)) for n, g in table[sem][1]]
+                cost, either = priced(table[sem], pair[sem], read), []
                 for x in pair[sem]:
                     both = len(x) == 2 and len(pair) == 2 and next((a for a in pair[f"{grade}-1"] if set(a) == set(x)), None)
                     if both and any(set(b) == set(x) for b in pair[f"{grade}-2"]):  # 반마다 순서만 다르므로 한 학기에 하나씩 넣습니다
@@ -182,11 +224,16 @@ def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
                     elif len(x) > 1:  # 한 학기에만 "음악/미술"처럼 적힌 과목은 둘 중 하나만 듣습니다
                         if grade != "1" or picks:
                             picks.append((1, x))
+                        else:
+                            either.append(x)
                     else:
                         fix += x
                 for n, g in [p for p in picks if p[0] == len(p[1])]:
                     fix += g
                 picks = [p for p in picks if p[0] != len(p[1])]
+                if grade == "1":
+                    one += [(x, cost.get(x[0], 0), sem) for x in [*([n] for n in dict.fromkeys(fix)), *either]]
+                    whole = whole and matches(table[sem][6], [n for n in dict.fromkeys(fix)] + [x[0] for x in either], picks, cost)
                 fix = [n for n in dict.fromkeys(fix) if grade != "1" or n not in shared]
                 if grade == "1" and not picks:
                     past += [n for n in fix if n in order]
@@ -216,11 +263,18 @@ def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
                     counts["원본의 문제" if table[sem][3] else "앱에 그대로 담을 수 없음"] += 1
                 elif not bad:
                     terms[sem] = [fix, *([n, *g] for n, g in picks)]
+                    own = {n: cost.get(n, 0) for g in [fix, *(g for _, g in picks)] for n in g}
+                    if any(own.values()) and (grade == "1" or matches(table[sem][6], fix, picks, own)):
+                        price[sem] = own
                     same = [x for y in table[sem][4] for x in read([y])]
                     said_too = [table[sem][2], same and doubled(same), *together, again and moved("fix", again), both and moved("group", both), back and moved("back", back)]
                     if grade != "1" and any(said_too):
                         care[sem] = " ".join(x for x in said_too if x)
+                else:
+                    whole = False  # 1학년에 고르는 과목을 앱에 담지 못했으면 1학년 학점도 알 수 없습니다
         extra = dict(**({"x": gap} if gap else {}), **({"w": care} if care else {}))
+        if any(s[0] != "1" for s in terms):
+            extra.update(**({"c": price} if price else {}), **({"one": one} if whole and all(c for _, c, _ in one) else {}))
         if any(s[0] != "1" for s in terms):
             if past:
                 terms = {"1": [list(dict.fromkeys(past))], **terms}
@@ -239,4 +293,6 @@ def plans(path, gaps, fixes, notes, said_, subjects, keep=()):
                 p["x"] = {s: [text, *([order[x] if isinstance(x, str) else x for x in g] for g in t)] for s, (text, *t) in p["x"].items()}
             if "swap" in p:
                 p["swap"] = number(p["swap"])
+            if "c" in p:
+                p["c"] = {s: packed(cost, number) for s, cost in p["c"].items()}
     return out, extras, counts

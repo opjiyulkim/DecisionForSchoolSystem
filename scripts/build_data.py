@@ -216,6 +216,29 @@ for code, years in school_plans.items():
         else:
             p.pop("w", None)
 
+# ---------- 학점 ----------
+# 필수 이수 학점을 세는 교과(군). 안내서에 없는 과목은 원본의 교과 칸에서 센 것만(plan_areas.py) 넣고, 모르는 과목은 8로 둡니다.
+AREAS = ["국어", "수학", "영어", "사회", "과학", "체육", "예술", "기타"]
+with open(SRC / "plan_areas.csv", encoding="utf-8", newline="") as f:
+    listed = {r["과목"]: AREAS.index(r["교과"]) for r in csv.DictReader(f)}
+area_of = {s["name"]: AREAS.index(s["group"]) if s["group"] in AREAS else 7 for s in subjects} | {n: listed.get(n, 8) for n in extras}
+bare = lambda s: re.sub(r"[^0-9A-Z가-힣]", "", key(s))  # 1학년에만 나오는 이름은 가운뎃점 모양까지 맞추지 않았으므로 글자만 견줍니다
+near = {bare(n): a for n, a in area_of.items()}
+# 공통 과목의 이름을 조금 다르게 적은 표가 있습니다 ("공통과학1", "과학실험탐구1", "한국사1(수능 공통)")
+COMMON = [("공통국어", 0), ("공통수학", 1), ("공통영어", 2), ("한국사", 3), ("통합사회", 3), ("공통사회", 3), ("통합과학", 4), ("공통과학", 4), ("통학과학", 4), ("과학탐구실험", 4), ("과학실험탐구", 4), ("체육", 5), ("채육", 5)]
+first_area = lambda n: near.get(bare(n), next((a for w, a in COMMON if bare(n).startswith(w)), 8))
+strange = Counter()
+for years in school_plans.values():
+    for p in years.values():
+        one = p.pop("one", None)
+        if one:  # 1학년에 다 같이 배우는 과목의 교과별 학점 9칸(마지막은 교과를 모르는 것)과, 체육을 듣는 학기 수
+            sums = [0] * 9
+            for names, c, _ in one:
+                found = {first_area(n) for n in names}
+                strange.update(n for n in names if first_area(n) == 8)
+                sums[found.pop() if len(found) == 1 else 8] += c
+            p.setdefault("c", {})["1"] = [*(int(x) if x == int(x) else x for x in sums), len({t for names, _, t in one if all(first_area(n) == 5 for n in names)})]
+
 # 학기마다 그 과목을 여는 학교와 모두 듣게 하는 학교의 비율(%). 시간표가 없는 3학년 그룹을 만들 때 많이 여는 과목부터 보여 줍니다.
 # 학교마다 가장 새 입학 연도의 표를 하나만 셉니다. 부산은 열 수 있는 과목을 모두 적은 표라서 여는 비율을 셀 때는 뺍니다.
 sampled, opens, musts = {}, defaultdict(Counter), defaultdict(Counter)
@@ -240,9 +263,10 @@ dump = lambda n, o: (OUT / n).write_text(json.dumps(o, ensure_ascii=False, separ
 # 시간표와 편성표는 과목을 번호로 적습니다. 세 파일이 같은 과목 목록에서 나왔는지 앱에서 이 표시로 견주어 봅니다.
 stamp = hashlib.md5("|".join([s["name"] for s in subjects] + extras).encode()).hexdigest()[:8]
 dump("schools.json", dict(year=2026, stamp=stamp, schools=schools))
-dump("reference.json", dict(stamp=stamp, sampled=sampled, subjects=subjects, extras=extras, renamed=renamed, departments=departments, snu=units, universities=universities))
+dump("reference.json", dict(stamp=stamp, sampled=sampled, subjects=subjects, extras=extras, areas="".join(str(area_of[n]) for n in extras), renamed=renamed, departments=departments, snu=units, universities=universities))
 dump("plans.json", dict(stamp=stamp, schools=school_plans))
 if __name__ == "__main__":
     print("학교", len(schools), "| 과목", len(subjects), "| 서울대", len(units), "| 대학", len(universities))
     print("편성표가 있는 학교", len(school_plans), "| 그 밖의 과목", len(extras), "| 앱에 담지 못한 학기", dict(skipped))
     print("기타 상위:", unknown.most_common(60))
+    print("1학년에만 나오고 교과를 모르는 과목", sum(strange.values()), strange.most_common(40))

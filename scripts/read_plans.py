@@ -608,6 +608,24 @@ def credits(fix, groups):
     return low, high
 
 
+def coins(fix, groups):
+    """과목마다의 학점을 이름과 같은 차례로 적습니다. "4|4|1;3;3|2"는 지정 과목이 4, 4, 1학점, 첫 묶음은 모두 3학점, 다음 묶음은 3학점과 2학점입니다. 모르는 학점은 비웁니다"""
+    say = lambda names: "|".join(f"{c:g}" if c else "" for _, c in names)
+    return ";".join([say(fix), *(say(g[:1]) if len({c for _, c in g}) == 1 else say(g) for _, g in groups)])
+
+
+def copied_coins(hand, read):
+    """눈으로 보고 옮긴 학기의 학점. 프로그램이 읽은 것과 이름이 맞고, 더한 값이 옮겨 적은 합계와 똑같을 때만 씁니다"""
+    if not read:
+        return ""
+    known = {plain(n): c for n, c in [*read[0], *(x for _, g in read[1] for x in g)]}
+    price = lambda text: [(n, known.get(plain(n))) for n in text.split("|") if n]
+    fix, groups = price(hand[0]), [(int(n), price(names)) for n, names in (g.split(":", 1) for g in hand[1].split(";") if g)]
+    groups = [(n, [(x, c or (next(iter(all_)) if len(all_ := {c for _, c in g if c}) == 1 else None)) for x, c in g]) for n, g in groups]  # 한 묶음의 학점이 모두 같으면 이름을 바로잡은 과목도 같은 학점입니다
+    total = credits(fix, groups)
+    return coins(fix, groups) if total and total[0] == total[1] and f"{total[0]:g}" == hand[2] and all(c for _, c in [*fix, *(x for _, g in groups for x in g)]) else ""
+
+
 def settled(sem, totals):
     """학점 합계로 표를 맞게 읽었는지 확인합니다. 한 학기는 보통 29학점이고 한 과목은 3~4학점이라,
     2학점 넘게 벗어나면 빠진 과목이 있을 수 있습니다. 다만 한 해 58학점, 2·3학년 116학점, 세 해 174학점이 딱 맞으면 인정합니다."""
@@ -711,8 +729,7 @@ def main(folder):
     for (code, year), found in sorted(tables.items()):  # 같은 입학 연도의 표가 여러 곳에 있으면 올해 시간표와 비슷하고 채울 수 있는 학기가 많은 것, 같으면 조심할 점이 적은 것, 그다음은 교육청에 낸 것
         for x in found:  # 옮겨 적은 뒤 원본이 바뀌었으면 쓰지 않습니다. 직접 옮긴 학기는 프로그램이 읽은 것보다 먼저 씁니다
             x["hand"] = {s: h for s, h in hand.get((code, year), {}).items() if h[4] == x["source"]}
-            for sem in x["hand"]:
-                x["good"].pop(sem, None)
+            x["was"] = {sem: x["good"].pop(sem, None) or x["gaps"].get(sem, ("", None))[1] for sem in x["hand"]}
             if set(x["hand"]) == {""}:  # 학과별 표만 있는 학교처럼, 원본을 보고 넣지 않기로 한 표
                 x["good"].clear()
         filled = lambda x: len({s for s in [*x["good"], *(s for s, h in x["hand"].items() if not h[3])] if s[:1] in ("2", "3")})
@@ -726,8 +743,8 @@ def main(folder):
         packed = lambda fix, groups: ["|".join(n for n, _ in fix), ";".join(f"{n}:" + "|".join(x for x, _ in g) for n, g in groups)]
         if upper:
             for sem, (fix, groups, read, care) in best["good"].items():
-                out.append([best["region"], name, code, year, sem, *packed(fix, groups), f"{read[0]:g}" if read and read[0] == read[1] else "", best["source"], care])
-        out += [[best["region"], name, code, year, sem, *seen[sem][:3], best["source"], seen[sem][5]] for sem in copied]
+                out.append([best["region"], name, code, year, sem, *packed(fix, groups), f"{read[0]:g}" if read and read[0] == read[1] else "", best["source"], care, coins(fix, groups)])
+        out += [[best["region"], name, code, year, sem, *seen[sem][:3], best["source"], seen[sem][5], copied_coins(seen[sem], best["was"][sem])] for sem in copied]
         told = {s: (x[3], x[:2]) for s, x in seen.items() if x[3]}  # 원본을 열어 확인한 까닭
         if copied or any(told):  # 표를 통째로 읽지 못했던 학교도 학기마다 까닭을 적습니다
             rest = best["gaps"].pop("", (why("empty"), None))
@@ -744,10 +761,10 @@ def main(folder):
             text, mine = told.get(sem, (text, None))
             if sem[:1] != "1" and sem not in copied:
                 blank.append([best["region"], name, code, year, sem, text, *(mine if mine and any(mine) else (packed(*draft) if draft and any(n for n, _ in draft[1]) else ["", ""])), best["source"]])
-    out = [[*r[:9], "예" if r[2] in many else "", r[9]] for r in out]
+    out = [[*r[:9], "예" if r[2] in many else "", *r[9:]] for r in out]
     out.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4]))
     with open(ROOT / "data" / "plans.csv", "w", encoding="utf-8-sig", newline="") as f:
-        csv.writer(f, lineterminator="\n").writerows([["지역", "학교", "학교 코드", "입학 연도", "학기", "지정 과목", "선택 그룹(고르는 수:과목)", "학점", "원본 파일 번호", "학과·과정이 여럿", "조심할 점"], *out])
+        csv.writer(f, lineterminator="\n").writerows([["지역", "학교", "학교 코드", "입학 연도", "학기", "지정 과목", "선택 그룹(고르는 수:과목)", "학점", "원본 파일 번호", "학과·과정이 여럿", "조심할 점", "과목별 학점(지정;그룹마다)"], *out])
     blank.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4]))
     with open(ROOT / "data" / "plan_gaps.csv", "w", encoding="utf-8-sig", newline="") as f:  # 비워 둔 학기와 까닭. 학기가 비어 있으면 그 입학 연도 전체, "+"는 채웠지만 함께 알려 줄 것입니다
         csv.writer(f, lineterminator="\n").writerows([["지역", "학교", "학교 코드", "입학 연도", "학기", "까닭", "지정 과목", "선택 그룹(고르는 수:과목, 모르면 0)", "원본 파일 번호"], *blank])

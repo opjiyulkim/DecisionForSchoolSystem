@@ -77,6 +77,10 @@ export function createModel(ref, schoolData) {
     ref, all, byName, edges,
     schools: schoolData.schools, year: schoolData.year,
     rank: (n) => rank.get(n) ?? -1, // 과목을 늘 같은 순서로 보여 주기 위한 번호
+    area: (n) => { // 필수 이수 학점을 세는 교과(NEED의 차례). 안내서에 없는 과목은 원본의 교과 칸에서 센 것이고, 모르면 8입니다
+      const s = byName.get(n), i = NEED.findIndex((x) => x[0] === s?.group);
+      return !s ? 8 : s.extra ? +(ref.areas?.[rank.get(n) - ref.subjects.length] ?? 8) : i < 0 ? 7 : i;
+    },
     codes: new Map([...Object.entries(ref.renamed || {}).map(([old, name]) => [subjectCode(old), name]), ...[...all].reverse().map((s) => [subjectCode(s.name), s.name])]), // 부호가 겹치면 안내서에 있는 과목이 먼저, 예전 이름은 맨 나중
     before: (n) => before.get(n) || [], // 먼저 배우는 과목
     after: (n) => after.get(n) || [], // 이어서 배우는 과목
@@ -536,6 +540,61 @@ export function soundRule(model, rule, lost = []) {
   return out.n.length > MAX_GROUPS || checkRule(out).some(Boolean) || !Object.keys(set).length ? null : out;
 }
 
+/** 교과(군)별 필수 이수 학점 (교육부 고시 제2022-33호 고등학교 학점 배당 기준). 셋째 값은 자율고의 기준입니다 */
+const NEED = [["국어", 8], ["수학", 8], ["영어", 8], ["사회", 14], ["과학", 10], ["체육", 10], ["예술", 10, 5], ["기술·가정/정보/제2외국어/한문/교양", 16, 12]];
+const TOTAL = 174, CORE = 81; // 교과 이수 학점과, 국어·수학·영어를 더해 넘지 않아야 하는 학점. 174학점을 넘게 들으면 넘은 학점의 절반까지 더 들을 수 있습니다
+
+/** 학교가 정한 과목과 고른 과목의 학점을 교과(군)별로 더해 필수 이수 학점과 견줍니다. table은 plans.json의 한 해치 편제표입니다. 학점이 하나도 없으면 null
+ *  학점을 모르는 과목(unknown)과 자리(open.dim), 그룹이 없거나 꺼 둔 학기(blank)는 어림하지 않고 뺍니다. 그런 것이 있으면 모자라 보여도 "check"입니다
+ *  open: 남은 자리에서 채울 수 있음, swap: 고른 과목을 바꿔야 채울 수 있음, school: 이 학교의 편제로는 다 채울 수 없음(기준이 다른 학교일 수 있음) */
+export function credits(model, plan, rules, offer, table) {
+  if (!table?.c) return null;
+  const one = table.c["1"], zero = () => Array(9).fill(0), sums = zero().map((_, i) => one?.[i] || 0), room = zero(), limit = [...sums];
+  const unknown = [], blank = [], gym = new Set(), gymLeft = new Set(), open = { seats: 0, low: 0, high: 0, dim: 0 }, add = (list) => list.reduce((a, b) => a + b, 0);
+  let over = 0;
+  for (const t of TERMS) {
+    const first = t[0] === "1", rule = rules[t], mine = plan[t] || [];
+    if (!rule && !mine.length) { if (!first || table.t[t]) blank.push(t); continue; }
+    const [base, ...rest] = table.c[t] || [0], odd = new Map(rest.flatMap(([c, ...list]) => list.map((i) => [i, c])));
+    const cost = new Map((table.t[t] || []).flatMap((g, k) => (k ? g.slice(1) : g)).map((i) => [model.all[i].name, odd.get(i) ?? base]));
+    const fixed = first ? [] : fixedIn(rules, t); // 1학년에 모두 듣는 과목은 one에 들어 있습니다
+    for (const n of [...fixed, ...mine]) {
+      if (!cost.get(n)) { unknown.push(n); continue; }
+      sums[model.area(n)] += cost.get(n);
+      if (model.area(n) === 5) gym.add(t);
+    }
+    for (const n of fixed) limit[model.area(n)] += cost.get(n) || 0;
+    usage(plan, rules, t).forEach(([used, max], g) => {
+      const all = members(rule, g).map((n) => ({ n, c: cost.get(n) || 0, a: model.area(n) })).sort((x, y) => y.c - x.c), best = (list, a, k) => add(list.filter((x) => x.a === a).slice(0, k).map((x) => x.c));
+      for (let a = 0; a < 9; a++) limit[a] += best(all, a, max);
+      over += Math.max(used - max, 0);
+      if (used >= max) return;
+      const left = all.filter((x) => !mine.includes(x.n)), k = max - used;
+      open.seats += k;
+      if (left.some((x) => !x.c)) { open.dim += k; return; }
+      open.high += add(left.slice(0, k).map((x) => x.c));
+      open.low += add(left.slice(-k).map((x) => x.c));
+      for (let a = 0; a < 9; a++) room[a] += best(left, a, k);
+      if (left.some((x) => x.a === 5)) gymLeft.add(t);
+    });
+  }
+  const sure = !!one && !blank.length && !unknown.length && !open.dim, total = add(sums), core = sums[0] + sums[1] + sums[2];
+  const cap = CORE + Math.max(total + open.low - TOTAL, 0) / 2; // 빈자리를 모두 채웠을 때의 합계로 봅니다
+  const rows = NEED.map(([name, all, own], i) => {
+    const need = (offer.kind === "자율고" && own) || all, lack = Math.max(need - sums[i], 0);
+    return { name, need, got: sums[i], lack, limit: limit[i], state: !lack ? "done" : room[i] >= lack ? "open" : !sure || sums[8] ? "check" : limit[i] < need ? "school" : "swap" };
+  });
+  const terms = (one?.[9] || 0) + gym.size, later = [...gymLeft].filter((t) => !gym.has(t)).length;
+  return { rows, total, need: TOTAL, core, cap, gym: terms, gymState: terms >= 6 ? "done" : terms + later >= 6 ? "open" : "check", open, over, other: sums[8], unknown: [...new Set(unknown)], blank, one: !!one, sure };
+}
+
+/** 챗봇에 묻는 글에 넣을 학점 요약. 다시 계산하지 않아도 되게 기준과 함께 적습니다 */
+export function creditText({ rows, total, need, core, cap, gym, open, unknown, blank, one, other }) {
+  const out = [...(one ? [] : ["1학년 과목의 학점"]), ...blank.map((t) => TERM_LABEL[t]), ...unknown];
+  return [`교과별(괄호는 필수): ${rows.map((r) => `${r.name} ${r.got}(${r.need})`).join(", ")}`, `교과 합계 ${total}(${need} 이상), 국어·수학·영어 합계 ${core}(${cap} 이하), 체육 ${gym}학기(6학기)`,
+    ...(open.seats ? [`아직 고르지 않은 자리 ${open.seats}개${open.dim ? `(${open.dim}개는 학점을 모름)` : `(${open.low === open.high ? open.low : `${open.low}~${open.high}`}학점)`}`] : []), ...(other ? [`어느 교과인지 모르는 ${other}학점은 합계에만 더했어요`] : []), ...(out.length ? [`학점을 확인하지 못해 빼고 센 것: ${out.join(", ")}`] : [])];
+}
+
 /** 내 계획에 "모두 듣는 과목"을 더한 것. 대학 조건과 순서를 따질 때 씁니다. */
 export const withFixed = (plan, rules, offer) =>
   Object.fromEntries([["1", learned(rules, offer)], ...TERMS.map((t) => [t, [...new Set([...fixedIn(rules, t), ...(plan[t] || [])])]])]);
@@ -804,7 +863,7 @@ export function lineMap(model, group, offer, highlight) {
 
 // ---------- 챗봇에게 물어볼 글 ----------
 /** 지금 계획을 질문으로 정리합니다. 챗봇은 이 화면을 모르므로 그룹까지 풀어 적고, 모르는 것은 모른다고 적습니다. */
-export function askText(model, { offer, dept, targets = [], plan, rules = {}, terms = TERMS, example = false, from = "", note = "" }) {
+export function askText(model, { offer, dept, targets = [], plan, rules = {}, terms = TERMS, example = false, from = "", note = "", credit = null }) {
   const list = (names) => names.join(", "), picked = (names) => `${list(names)}${josa(names.at(-1), "을/를").slice(-1)}`;
   const past = learned(rules, offer), about = [`학교: ${offer.name} (${offer.region}, ${offer.kind})`, `희망 학과: ${dept ? dept.name : "아직 못 정했어요"}`];
   if (targets.length) about.push(`견주어 볼 대학: ${list(targets.map((t) => t.name))}`);
@@ -835,6 +894,7 @@ export function askText(model, { offer, dept, targets = [], plan, rules = {}, te
   const full = withFixed(plan, rules, offer);
   const lack = targets.flatMap((t) => evaluate(model, t, offer, full, rules).filter((r) => r.state !== "done" && r.state !== "later").map((r) => `- ${t.name}: ${r.label}${/^유형/.test(r.level) ? ` (${r.level}로 지원할 때)` : ""}`)); // 서울대 간호대학처럼 지원 유형에 따라 다른 곳
   if (lack.length) about.push("", "[아직 못 채운 대학 권장과목]", ...lack);
+  if (credit) about.push("", "[학점: 학교가 정한 과목과 고른 과목을 더한 값]", ...creditText(credit).map((x) => `- ${x}`));
   // 고쳐 쓰기 쉽게 질문을 맨 위에 둡니다
   const asks = [];
   if (terms.some((t) => plan[t]?.length)) {

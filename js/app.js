@@ -226,7 +226,7 @@ function render() {
   const focus = document.activeElement?.dataset?.f;
   settle();
   const recs = E.recommend(model, { offer, dept, targets: chosen, rules: st.rules });
-  root.innerHTML = mineNote() + board(recs) + compare() + mapSection(recs);
+  root.innerHTML = mineNote() + board(recs) + creditSection() + compare() + mapSection(recs);
   if (focus) root.querySelector(`[data-f="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -486,6 +486,39 @@ function board(recs) {
     <div class="acts">${good.length && E.TERMS.some((t) => st.rules[t]) ? `<button type="button" class="btn main" data-fill data-f="fill">추천대로 담기</button>` : ""}<button type="button" class="btn" data-ask data-f="ask">이 계획을 챗봇에게 묻기</button>${!st.example && E.TERMS.some((t) => st.rules[t]) ? `<button type="button" class="btn" data-share data-f="share">그룹 공유</button>` : ""}${E.planned(st.plan).size ? `<button type="button" class="btn quiet" data-clear data-f="clear">비우기</button><button type="button" class="btn quiet" data-copy data-f="copy">내 계획 링크 복사</button><button type="button" class="btn quiet" data-print>인쇄</button>` : ""}</div></div>
     ${sample}${kept}${gap}${voc}${planCard()}${terms}${taken}<div class="board">${cols}</div>${etc}
     ${warn.length ? `<ul class="warns">${warn.map((w) => `<li>${esc(w.text)}${w.ask ? ` <button type="button" class="link" data-learned="${esc(w.ask)}">1학년에 배웠어요</button>` : ""}</li>`).join("")}</ul>` : ""}</section>`;
+}
+
+/** 지금 쓰는 편제표의 학점으로 센 결과. 편제표를 불러오지 않았으면 null, 과목별 학점을 모르는 편제표면 false */
+function credit() {
+  const year = now && (now.years.includes(st.year) ? st.year : now.years[0]);
+  return year ? E.credits(model, st.plan, st.rules, offer, plans[st.school][year]) || false : null;
+}
+
+/** 졸업에 필요한 학점을 교과별로 얼마나 채웠는지. 모르는 학점은 어림하지 않고, 무엇을 빼고 셌는지 적습니다 */
+function creditSection() {
+  const c = credit(), head = (text) => `<section id="sec-credit"><div class="sec-head"><div><h2>졸업 학점 점검</h2><p>${text}</p></div></div>`;
+  if (c === null) return "";
+  if (!c) return `${head("이 편제표는 과목별 학점을 확인하지 못해서 셀 수 없어요. 원본에 적힌 학점을 더해 보거나 학교에 물어보세요.")}</section>`;
+  const { seats, low, high, dim } = c.open, span = (a, b) => (a === b ? `${a}` : `${a}~${b}`), chip = (state, text) => `<span class="st ${state}">${text}</span>`;
+  const top = Math.max(...c.rows.map((r) => Math.max(r.got, r.need))), wide = (n) => `${Math.round((1000 * n) / top) / 10}%`, ask = "학교에 확인";
+  const bars = c.rows.map((r, i) => `<li><b>${esc(r.name).replaceAll("/", "/<wbr>")}</b><span class="bar" style="--got:${wide(r.got)};--need:${wide(r.need)};--c:${color(["국어", "수학", "영어", "사회", "과학", "체육", "예술", "교양"][i])}" aria-hidden="true"><i></i></span>
+    <span class="num"><strong>${r.got}</strong> / ${r.need}학점</span>${chip({ school: "check", swap: "bad" }[r.state] || r.state, { done: "채움", open: `${r.lack}학점 더`, swap: `${r.lack}학점 모자람` }[r.state] || ask)}</li>`).join("");
+  const more = c.need - c.total, room = c.cap - c.core;
+  const sum = [
+    ["교과 합계", `${c.total} / ${c.need}학점 이상`, more <= 0 ? chip("done", "채움") : c.sure && c.total + high >= c.need ? chip("open", `${more}학점 더`) : chip("check", ask),
+      `${!seats ? "" : dim ? `아직 고르지 않은 자리가 ${seats}개 있고, 그 가운데 ${dim}개는 편제표에 학점이 적혀 있지 않아요.` : `아직 고르지 않은 ${seats}자리(${span(low, high)}학점)를 채우면 ${span(c.total + low, c.total + high)}학점이에요.`}${c.sure && c.total + high < c.need ? " 편제표에 빠진 것이 있는지 학교에 확인하세요." : ""}`.trim()],
+    ["국어·수학·영어 합계", `${c.core} / ${c.cap}학점 이하`, room >= 0 ? chip("done", "넘지 않음") : c.sure ? chip("bad", `${-room}학점 넘음`) : chip("check", ask),
+      room < 0 ? "이 세 교과를 더해 넘지 않아야 하는 학점이에요. 다른 교과로 바꾸거나 학교에 물어보세요." : seats && c.sure ? `이 세 교과는 앞으로 ${Math.floor(room)}학점까지 더 고를 수 있어요.` : ""],
+    ["체육", `${c.gym} / 6학기`, c.gymState === "open" ? chip("open", "골라야 해요") : chip(c.gymState, c.gymState === "done" ? "채움" : ask), c.gymState === "done" ? "" : `체육은 학기마다 들어야 해요. ${c.gymState === "open" ? "남은 자리에서 체육 과목을 고를 수 있어요." : "체육이 보이지 않거나 빼고 센 학기가 있으니 학교에 확인하세요."}`],
+  ].map(([name, text, state, tip]) => `<li><div class="row"><b>${name} <span class="num">${text}</span></b>${state}</div>${tip ? `<p>${tip}</p>` : ""}</li>`).join("");
+  const names = (list) => (list.length > 3 ? `${list.slice(0, 3).join(", ")} 등 ${list.length}과목` : list.join(", "));
+  const those = (state) => c.rows.filter((r) => r.state === state), swap = those("swap"), school = those("school");
+  const notes = [swap.length && `${esc(swap.map((r) => r.name).join(", "))}: 남은 자리로는 모자라요. 고른 과목을 바꿔야 채울 수 있어요.`,
+    school.length && `${esc(school.map((r) => `${r.name} ${r.limit}학점`).join(", "))}: 우리 학교 편제표대로면 여기까지만 들을 수 있어요. 자율형 공립고처럼 기준이 다른 학교일 수 있으니 학교에 확인하세요.`, !c.one && "1학년 과목의 학점을 확인하지 못해서 빼고 셌어요.", c.blank.length && `${say(c.blank)}는 그룹이 없거나 꺼 두어서 빼고 셌어요.`, c.unknown.length && `${esc(E.josa(names(c.unknown), "은/는"))} 이 편제표에서 학점을 확인하지 못해 빼고 셌어요.`,
+    c.other && `어느 교과인지 확인하지 못한 ${c.other}학점은 교과 합계에만 더했어요.`, c.over && "정한 수보다 많이 담은 그룹이 있어서 학점이 실제보다 많게 나와요.", offer.kind === "자율고" && "자율고는 예술 5학점, 기술·가정/정보/제2외국어/한문/교양 12학점이 기준이에요."].filter(Boolean);
+  return `${head(`학교가 정한 과목과 내가 고른 과목의 학점을 더했어요. ${(now.years.includes(st.year) ? st.year : now.years[0])}년 입학생 편제표 기준이고, 막대의 검은 선이 꼭 채워야 하는 학점이에요.`)}
+    <ul class="credits">${bars}</ul><ul class="req">${sum}</ul>${notes.length ? `<ul class="notes">${notes.map((x) => `<li>${x}</li>`).join("")}</ul>` : ""}
+    <p class="tip">근거: 교육부 고시 제2022-33호의 고등학교 학점 배당 기준. 교과 합계가 174학점을 넘으면 국어·수학·영어는 81학점에 넘은 학점의 절반까지 더 들을 수 있어요. 학점은 학교가 바꿀 수 있으니 졸업 요건은 학교에 꼭 확인하세요.</p></section>`;
 }
 
 const LABEL = { done: "계획에 담김", later: "담김, 3학년 확인", open: "2학년에 가능", next: "3학년에 가능", check: "부족, 3학년 확인" };
@@ -790,7 +823,7 @@ function applyRules(had = st.auto.length) {
 // ---------- 챗봇에게 묻기 ----------
 /** name: 과목 하나를 물어볼 때. 없으면 지금 계획을 묻습니다 */
 function openAsk(name = "") {
-  const text = name ? E.askSubject(model, { offer, dept, name }) : E.askText(model, { offer, dept, targets: chosen, plan: st.plan, rules: st.rules, terms: active(), example: st.example, from: planName(), note: now?.note }), d = $("#detail");
+  const text = name ? E.askSubject(model, { offer, dept, name }) : E.askText(model, { offer, dept, targets: chosen, plan: st.plan, rules: st.rules, terms: active(), example: st.example, from: planName(), note: now?.note, credit: credit() }), d = $("#detail");
   d.className = "talk";
   d.innerHTML = `<h3 id="d-title">챗봇에게 물어볼 내용</h3><p class="lead">${name ? `${esc(E.josa(name, "이/가"))} 어떤 과목인지 묻는 글이에요.` : "지금 계획을 질문으로 정리했어요."} 복사해서 챗봇 대화창에 붙여넣으세요. 궁금한 점은 고쳐 써도 돼요.</p>
     <textarea id="asktext" spellcheck="false" aria-label="챗봇에 붙여넣을 질문">${esc(text)}</textarea>

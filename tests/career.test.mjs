@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import * as C from "../js/career.js";
 import * as E from "../js/engine.js";
 import * as V from "../js/career-view.js";
-import { outlook, planIssues, seats } from "../js/outlook.js";
+import { chances, outlook, planIssues, seats } from "../js/outlook.js";
 
 const load = (n) => JSON.parse(readFileSync(new URL(`../assets/data/${n}`, import.meta.url)));
 const ref = load("reference.json"), schools = load("schools.json"), plans = load("plans.json").schools;
@@ -308,7 +308,7 @@ test("방사형 노선도: 1위는 12시, 시계 방향으로 고르게, 곧은 
 test("선 굵기는 점수에 비례하고 같은 점수면 같다. 그림과 목록의 순위와 숫자가 같다", () => {
   assert.deepEqual([0, 0.25, 0.5, 1].map(V.thick), [2, 3.8, 5.5, 9]);
   const mine = V.careerSection(gyeongju()), dept = V.careerSection(gyeongju({ tab: "dept" })), same = (html, word) => { const c = cards(html), g = graph(html, "wide"); assert.deepEqual(g.nodes.map((x) => x.name), c.map((x) => x.name)); g.nodes.forEach((x, i) => { assert.ok(x.text.startsWith(`${c[i].rank} ${c[i].name}`), x.text); assert.ok(x.text.includes(c[i].big.split(" ")[0]) && x.label.startsWith(`${c[i].rank}위 ${c[i].name}, `)); }); assert.match(html, word); };
-  same(mine, /내가 고른 과목이 많이 포함돼요/); same(dept, /관련 과목 구성이 많이 겹쳐요/);
+  same(mine, /앞의 숫자가 뒤의 숫자에 가까울수록 선이 굵어요/); same(dept, /관련 과목 구성이 많이 겹쳐요/);
   assert.deepEqual(new Set(graph(mine, "wide").lines.map((l) => l.w)), new Set([9]), "모두 8/8이면 굵기도 같다"); assert.equal(graph(mine, "wide").hub, "내 선택 과목 8개");
   const near8 = C.nearest(X, "의예과").rows; assert.deepEqual(graph(dept, "wide").lines.map((l) => l.w), near8.map((r) => V.thick(r.score))); assert.equal(graph(dept, "wide").hub, "현재 희망 학과 의예과 관련 과목 17개");
   assert.match(mine, /노선도에는 앞의 4곳만 그렸어요/);
@@ -316,7 +316,7 @@ test("선 굵기는 점수에 비례하고 같은 점수면 같다. 그림과 �
 });
 
 test("희망 학과는 목록에서 빼고 카드로, 가까운 순은 희망 학과가 있을 때만", () => {
-  const html = V.careerSection(gyeongju()); assert.match(strip(html), /현재 희망 학과 의예과 의약 8\/8 과목 일치 관련 과목 17개 중 8개를 골랐어요\. 겹치는 정도는 119개 학과 가운데 5위예요/); assert.ok(!cards(html).some((c) => c.name === "의예과")); assert.equal(cards(html).length, 8);
+  const html = V.careerSection(gyeongju()); assert.match(strip(html), /현재 희망 학과 의예과 의약 8\/8 과목 일치 직접 선택한 8과목이 모두 관련돼요\. 내 계획 전체로는 관련 과목 17개 중 11개를 들어요\. 많이 겹치는 순으로는 119개 학과 가운데 5위예요/); assert.ok(!cards(html).some((c) => c.name === "의예과")); assert.equal(cards(html).length, 8);
   const near = V.careerSection(gyeongju({ sort: "near" })); assert.deepEqual(cards(near).map((c) => c.name).slice(0, 3), ["약학과", "치의예과", "수의학과"]); assert.match(strip(near), /가운데 5위예요/, "카드의 순위는 보는 차례를 바꿔도 같다");
   const none = V.careerSection(gyeongju({ home: "" })); assert.match(none, /data-sort="near"[^>]* disabled/); assert.match(none, /희망 학과를 고르면 그 학과와 가까운 순으로도 볼 수 있어요/); assert.doesNotMatch(none, /homecard/);
   assert.ok(cards(html).every((c) => (["의약"].some((a) => c.text.includes(` ${a} `)) ? !c.text.includes("다른 계열") : c.text.includes("다른 계열"))), "다른 계열이면 표시");
@@ -336,6 +336,41 @@ test("몇 과목을 분석했고 무엇을 왜 뺐는지 결과보다 먼저 적
   const auto = strip(V.careerSection(gyeongju({ auto: ["기하", "미적분Ⅱ"] }))); assert.match(auto, /직접 선택한 6과목을 모두 분석했어요/); assert.match(auto, /추천으로 담아서 뺀 과목 2 기하, 미적분Ⅱ/);
   const on = gyeongju({ auto: ["기하", "미적분Ⅱ"], also: { auto: true, fixed: true } }), all = strip(V.careerSection(on)); assert.match(all, /직접 선택한 6과목, 학교가 정한 24과목, 추천으로 담은 2과목, 모두 32과목/); assert.match(all, /스포츠 쪽 학과가 앞에 오기 쉬워요/);
   for (const ctx of [gyeongju(), on]) { const m = V.analyze(ctx).mine, c = V.counted(ctx, m); assert.equal(c.raw - c.out - [...m.from.values()].reduce((a, l) => a + l.length - 1, 0), m.total, "분모 = 고른 과목 - 뺀 과목 - 하나로 합친 과목"); }
+});
+
+test("과목 일치의 분모: 대신 고를 관련 과목이 없던 자리는 세지 않는다", () => {
+  const x = C.careerIndex(small({ 갑학과: ["가", "나", "다"], 을학과: ["라", "마"], 병학과: ["일본어"] })), gap = x.byName.get("갑학과").set;
+  const run = (rules, plan, fixed = []) => { const own = Object.values(plan).flat(), held = { own, auto: [], fixed }, r = C.sortPicks(x, [...own, ...fixed]), out = chances(x, r, { plan, rules, held }); return { ...out.split(gap), grouped: out.grouped, unsure: out.unsure }; }, rule = (n, set) => ({ n, set });
+  // 라 대신 가, 마 대신 다를 고를 수 있었고, 일본어 대신은 중국어뿐이라 세지 않는다
+  assert.deepEqual(run({ "2-1": rule([1, 1], { 가: 0, 라: 0, 일본어: 1, 중국어: 1 }), "2-2": rule([1, 1], { 나: 0, 마: 1, 다: 1 }) }, { "2-1": ["라", "일본어"], "2-2": ["나", "마"] }), { hit: ["나"], swap: ["라", "마"], shut: ["제2외국어"], blind: [], room: 3, grouped: true, unsure: false });
+  // 두 자리에서 대신 고를 것이 "가" 하나뿐이면 한 자리만 센다. 다른 것으로 옮길 수 있으면 두 자리 모두 센다
+  assert.equal(run({ "3-1": rule([1], { 라: 0, 가: 0 }), "3-2": rule([1], { 마: 0, 가: 0 }) }, { "3-1": ["라"], "3-2": ["마"] }).room, 1);
+  assert.equal(run({ "3-1": rule([1], { 라: 0, 가: 0, 나: 0 }), "3-2": rule([1], { 마: 0, 가: 0 }) }, { "3-1": ["라"], "3-2": ["마"] }).room, 2);
+  // 다른 학기에 이미 고른 과목과 학교가 정한 과목은 대신 고를 수 있는 것이 아니다
+  assert.deepEqual(run({ "2-1": rule([1], { 가: 0 }), "3-1": rule([1], { 라: 0, 가: 0 }) }, { "2-1": ["가"], "3-1": ["라"] }).shut, ["라"]);
+  assert.deepEqual(run({ "3-1": rule([1], { 나: "fix", 마: "fix", 라: 0, 나: 0 }) }, { "3-1": ["라"] }, ["나", "마"]), { hit: ["나"], swap: [], shut: ["라", "마"], blind: [], room: 1, grouped: true, unsure: false });
+  // 그룹을 모르는 학기의 과목과 그룹에 없는 과목은 후하게 세지 않고 모두 분모에 넣는다
+  const blind = run({ "2-1": rule([1], { 가: 0 }) }, { "2-1": ["라"], "3-1": ["마"] }); assert.deepEqual([blind.blind, blind.room, blind.grouped, blind.unsure], [["라", "마"], 2, false, true]);
+});
+
+test("고를 수 있는 만큼 다 고른 계획은 분모와 분자가 같다 (향남고 가상의 20과목, 전국 편제표)", () => {
+  // 항공우주공학과 관련 과목을 가장 많이 고른 계획. 고른 과목 수를 분모로 쓰면 13/20밖에 되지 않는다. 중국어나 매체 의사소통의 그룹에는 관련 과목이 하나도 없다
+  const picks = { "2-1": ["물리학", "화학", "지구과학", "중국어", "미술 창작"], "2-2": ["역학과 에너지", "화학 반응의 세계", "지구시스템과학", "중국어 회화", "기하"], "3-1": ["전자기와 양자", "물질과 에너지", "행성우주과학", "미적분Ⅱ", "인공지능 기초"], "3-2": ["융합과학 탐구", "과학의 역사와 문화", "도시의 미래 탐구", "매체 의사소통", "로봇과 공학세계"] };
+  const s = open("7530879", "2026"); Object.assign(s.plan, picks); const held = C.splitPlan(E.planned(s.plan), [], E.planned(E.withFixed(s.plan, s.rules, s.offer)), E.COMMON), ctx = { model, index: X, ...s, home: "항공우주공학과", held, also: {}, sort: "overlap", tab: "mine", area: "", opened: new Set(["career-all", "career-how"]), past: {}, label: "2026년 입학생 편제표", example: false };
+  const html = V.careerSection(ctx), t = strip(html), big = Object.fromEntries(cards(html).map((c) => [c.name, c.big.split(" ")[0]]));
+  assert.match(t, /직접 선택한 20과목을 모두 분석했어요/); assert.match(t, /현재 희망 학과 항공우주공학과 공학 13\/13 과목 일치 분석한 20과목 중 13과목이 관련 과목이에요\. 매체 의사소통, 도시의 미래 탐구 외 5과목은 대신 고를 관련 과목이 없어서 세지 않았어요\. 내 계획 전체로는 관련 과목 22개 중 17개를 들어요\. 많이 겹치는 순으로는 119개 학과 가운데 8위예요/);
+  assert.deepEqual(big, { 교통공학과: "15/15", 토목공학과: "15/15", 건축공학과: "15/16", 건축학과: "15/16", 도시공학과: "14/16", 융합학과: "14/14", "과학 교과 교육과": "13/14", 환경공학과: "13/16" });
+  assert.deepEqual(cards(html).map((c) => c.name), names(C.byPicks(X, held.own, { dept: "항공우주공학과" })), "순위는 분모와 관계없이 그대로다"); assert.match(cards(html)[2].text, /관련 과목이 아닌 것: 행성우주과학 관련 과목 24개 중 19개가 내 계획에 있어요/); assert.match(cards(html)[0].text, /나머지 5과목은 대신 고를 관련 과목이 없었어요/);
+  assert.match(t, /15\/16 관련 과목을 고를 수 있던 16자리 중 15자리에서 골랐다는 뜻이에요/); assert.match(strip(V.careerDialog(ctx, "성악과")), /1\/8 선택 과목 일치/, "관련이 적은 학과까지 후하게 나오지 않는다"); assert.doesNotMatch(t, wrong);
+  // 편제표마다 관련 과목을 가장 많이 고른 계획을 만들면 늘 n/n이고, 분모는 겹친 수보다 작거나 분석한 수보다 크지 않다
+  const four = ["2-1", "2-2", "3-1", "3-2"], every = Object.entries(plans).flatMap(([code, y]) => Object.keys(y).map((k) => [code, k])).filter((_, i) => i % 60 === 0); let seen = 0, low = 0;
+  for (const [code, year] of every) { const { rules } = E.planRules(model, plans[code][year]); for (const d of ["항공우주공학과", "경영학과", "국어국문학과"]) {
+    const set = X.byName.get(d).set, spots = four.flatMap((t) => (rules[t]?.n || []).flatMap((n, g) => { const all = E.members(rules[t], g); return Array.from({ length: Math.min(n || 0, all.length) }, () => ({ t, all })); })), owner = new Map(), got = new Map();
+    const put = (s, tried) => s.all.some((n) => { const c = X.canon(n); return c !== null && set.has(c) && !tried.has(c) && tried.add(c) && (!owner.has(c) || put(owner.get(c), tried)) && owner.set(c, s) && got.set(s, n); }); for (const s of spots) put(s, new Set());
+    const used = new Set(got.values()); for (const s of spots) if (!got.has(s)) { const n = s.all.find((x) => !used.has(x)); if (n) { got.set(s, n); used.add(n); } }
+    const plan = Object.fromEntries(four.map((t) => [t, spots.filter((s) => s.t === t && got.has(s)).map((s) => got.get(s))])), own = Object.values(plan).flat(), mine = C.byPicks(X, own, { dept: d }); if (!mine.home?.count) continue;
+    const { split } = chances(X, mine, { plan, rules, held: { own, auto: [], fixed: [] } }); assert.equal(split(set).room, mine.home.count, `${code} ${year} ${d}`); for (const r of mine.all) { const { room } = split(X.byName.get(r.name).set); assert.ok(room >= r.count && room <= mine.total); } seen++; if (mine.home.count / mine.total < 0.8) low++; } }
+  assert.ok(seen > 60 && low > seen / 2, `고른 과목 수를 분모로 쓰면 절반 넘게 80%도 되지 않던 계획들이다 (${low}/${seen})`);
 });
 
 test("과목을 적게 고르거나 고르지 않았을 때", () => {

@@ -1,6 +1,6 @@
 // 어떤 과목을 우리 학교에서 언제 고를 수 있는지와, 담을 때 주의할 점.
 // 학과 유사도(career.js)와 따로 셉니다. 계획을 바꾸지 않고 사본에 담아 보며, 순서와 학점은 engine.js의 판정을 그대로 씁니다.
-import { TERMS, TERM_LABEL, credits, groupOf, usage, warnings } from "./engine.js";
+import { TERMS, TERM_LABEL, credits, groupOf, members, usage, warnings } from "./engine.js";
 
 const OVER = /과목을 고르는데 /, STRAY = /어느 그룹에도 들어 있지 않아요/, MUST = /먼저 배워야 하는/; // engine.js의 warnings가 적는 말. 테스트가 지킵니다
 
@@ -42,4 +42,29 @@ export function outlook(model, names, { plan, rules, offer, table = null, past =
 export function planIssues(model, { plan, rules, offer, past = {} }) {
   const all = warnings(model, plan, offer, rules, past), pick = (re) => all.filter((w) => re.test(w.text) && !w.unsure).map((w) => w.text);
   return { crowd: pick(OVER), stray: pick(STRAY), order: pick(MUST), blank: TERMS.filter((t) => t[0] !== "1" && !rules[t]).map((t) => TERM_LABEL[t]) };
+}
+
+/** 고른 과목 가운데 그 학과의 관련 과목을 고를 수 있었던 것만 분모로 셉니다. 고른 과목 수를 그대로 분모로 쓰면,
+ *  영어 과목끼리 묶인 그룹처럼 관련 과목이 하나도 없는 자리 때문에 고를 수 있는 만큼 다 골라도 낮게 나옵니다
+ *  used, from: career.js의 sortPicks 결과, held: 직접 고른 것, 추천으로 담은 것, 학교가 정한 것
+ *  → grouped: 선택 그룹을 아는 과목이 하나라도 있는지, unsure: 그룹을 모르는 과목이 있는지
+ *    split: 학과의 과목 집합을 넣으면 고른 과목을 넷으로 나누는 함수
+ *      hit: 관련 과목, swap: 같은 그룹에서 관련 과목으로 바꿔 고를 수 있던 것, shut: 그 그룹에 더 고를 관련 과목이 없던 것, blind: 선택 그룹을 몰라 알 수 없는 것
+ *      room: 분모 = hit + swap + blind. 모르는 것은 고를 수 있었던 것으로 셉니다 (확인하지 못한 채 후하게 세지 않습니다) */
+export function chances(index, { used, from }, { plan, rules, held }) {
+  const fixed = new Set(held.fixed), taken = new Set([...held.own, ...held.auto, ...held.fixed].map(index.canon));
+  const others = (n) => { // 같은 그룹에 있는 과목들. null: 모름
+    if (fixed.has(n)) return [];
+    const at = TERMS.filter((t) => plan[t]?.includes(n)).map((t) => [rules[t], groupOf(rules[t], n)]);
+    return at.length && at.every(([, g]) => g !== null) ? at.flatMap(([rule, g]) => (g === "fix" ? [] : members(rule, g))) : null;
+  };
+  const seat = new Map(used.map((c) => { const lists = from.get(c).map(others); return [c, lists.includes(null) ? null : [...new Set(lists.flat().map(index.canon))].filter((x) => x !== null && !taken.has(x))]; }));
+  const split = (set) => {
+    const out = { hit: [], swap: [], shut: [], blind: [] }, holder = new Map();
+    // 바꿔 고를 과목 하나는 한 번만 씁니다. 두 자리가 같은 과목을 노리면 다른 과목으로 옮겨 보고, 없으면 한 자리만 셉니다
+    const put = (c, seen) => seat.get(c).some((x) => set.has(x) && !seen.has(x) && seen.add(x) && (!holder.has(x) || put(holder.get(x), seen)) && holder.set(x, c));
+    for (const c of used) out[set.has(c) ? "hit" : !seat.get(c) ? "blind" : put(c, new Set()) ? "swap" : "shut"].push(c);
+    return { ...out, room: used.length - out.shut.length };
+  };
+  return { split, grouped: used.some((c) => seat.get(c) && !from.get(c).every((n) => fixed.has(n))), unsure: used.some((c) => !seat.get(c)) };
 }

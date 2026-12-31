@@ -2,7 +2,7 @@
 // 계획과 화면 상태는 app.js에 있고 필요한 것을 ctx로 받습니다. 이 파일의 함수는 아무것도 바꾸지 않습니다.
 import { TERMS, TERM_LABEL, groupName, josa } from "./engine.js";
 import { LANGUAGE, byPicks, compareItems, elsewhere, nearest, parts, picksOf, sortPicks } from "./career.js";
-import { outlook, planIssues, seats } from "./outlook.js";
+import { chances, outlook, planIssues, seats } from "./outlook.js";
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const pct = (x) => (x >= 1 ? "100%" : x > 0 ? `${Math.min(Math.max(x * 100, 0.1), 99.9).toFixed(1)}%` : "0%"); // 구성이 똑같을 때만 100%, 하나도 겹치지 않을 때만 0%로 적습니다
@@ -17,7 +17,8 @@ const tint = (area) => AREAS[area] || "#5a5e66", tag = (area) => `<span class="a
 export function analyze(ctx) {
   const { index, home, held } = ctx, enough = sortPicks(index, held.own).used.length >= FEW;
   const tab = ctx.tab || (!home || enough ? "mine" : "dept"), byDept = tab === "dept", mine = byPicks(index, picksOf(held, ctx.also), { dept: home, sort: ctx.sort }), r = byDept ? nearest(index, home) : mine;
-  return { tab, byDept, mine, rows: r.rows, all: r.all, more: r.more, score: (x) => (byDept ? x.score : x.rate) };
+  const { split, grouped, unsure } = chances(index, mine, ctx), seen = new Map(), fair = (name) => { if (!seen.has(name)) seen.set(name, split(index.byName.get(name).set)); return seen.get(name); }; // fair: 학과마다의 분모
+  return { tab, byDept, mine, rows: r.rows, all: r.all, more: r.more, fair, grouped, unsure, score: (x) => (byDept ? x.score : x.count / fair(x.name).room) };
 }
 
 // ---------- 방사형 노선도 ----------
@@ -75,22 +76,25 @@ function fresh(ctx, name) {
   return { cut, news: sorted(cut.fresh), rest: sorted(cut.rest.filter((c) => !cut.fresh.includes(c))) };
 }
 const spot = (ctx, x) => (!ctx.offer ? "" : x.places.length ? when(x.places.map((p) => p.t)) : x.taught.length ? `${when(x.taught)} 시간표` : ctx.label ? "편제표에 없음" : "확인 필요");
-function preview(ctx, name) {
-  const { news } = fresh(ctx, name), title = ctx.home && ctx.home !== name ? "새롭게 연관되는 과목" : "더 알아볼 관련 과목";
+function preview(ctx, name, { news }) {
+  const title = ctx.home && ctx.home !== name ? "새롭게 연관되는 과목" : "더 알아볼 관련 과목";
   if (!news.length) return ctx.home && ctx.home !== name ? `<span class="new"><i>${title}</i> 없음 <small>모두 ${esc(ctx.home)}에도 있거나 이미 담은 과목이에요</small></span>` : "";
   return `<span class="new"><i>${title}</i> ${news.slice(0, 2).map((x) => `<span>${esc(x.c)}${spot(ctx, x) ? ` <small>${spot(ctx, x)}</small>` : ""}</span>`).join(", ")}${news.length > 2 ? ` <small>외 ${news.length - 2}과목</small>` : ""}</span>`;
 }
-/** 견준 과목과 이 학과가 어떻게 겹치는지 한두 문장으로 */
-function match(ctx, a, x) {
-  const { mine } = a, called = (c) => (LANGUAGE.includes(c) ? mine.from.get(c).join("·") : c), miss = mine.used.filter((c) => !x.shared.includes(c)).map(called), own = ctx.also.fixed || ctx.also.auto ? "견준" : "직접 선택한";
-  return `<span class="say">${!miss.length ? `${own} ${mine.total}과목이 ${mine.total > 1 ? "모두 " : ""}관련돼요.` : `관련 과목이 아닌 것: ${esc(count(miss, 3))}`} <span class="soft">이 학과의 관련 과목 ${x.size}개 중 ${x.count}개</span></span>`;
+/** 과목 일치: 고른 관련 과목 / 관련 과목을 고를 수 있던 자리 */
+const ratio = (a, x) => { const { room } = a.fair(x.name); return room ? `${x.count}/${room}` : "0"; };
+const called = (a, list) => a.mine.used.filter((c) => list.includes(c)).map((c) => (LANGUAGE.includes(c) ? a.mine.from.get(c).join("·") : c));
+/** 견준 과목과 이 학과가 어떻게 겹치는지 한두 문장으로. 관련 과목이 아닌 것은 분모에 넣은 것만 적어, 적힌 수가 두 숫자의 차이와 같습니다. have: 내 계획 전체에 있는 관련 과목 수 */
+function match(ctx, a, x, have) {
+  const { mine } = a, { swap, blind, room } = a.fair(x.name), own = ctx.also.fixed || ctx.also.auto ? "견준" : "직접 선택한";
+  return `<span class="say">${x.count === mine.total ? `${own} ${mine.total}과목이 ${mine.total > 1 ? "모두 " : ""}관련돼요.` : x.count === room ? `나머지 ${mine.total - room}과목은 대신 고를 관련 과목이 없었어요.` : `관련 과목이 아닌 것: ${esc(count(called(a, [...swap, ...blind]), 3))}`} <span class="soft">관련 과목 ${x.size}개 중 ${have}개가 내 계획에 있어요</span></span>`;
 }
 const other = (ctx, area) => (ctx.home && area !== ctx.index.byName.get(ctx.home)?.area ? `<em class="far">다른 계열</em>` : "");
 
 function card(ctx, a, x) {
-  const { byDept, mine } = a, home = esc(ctx.home);
+  const { byDept } = a, home = esc(ctx.home), news = fresh(ctx, x.name);
   return `<li data-dept="${esc(x.name)}" style="--a:${tint(x.area)}"><button type="button" data-career="${esc(x.name)}" data-f="career|${esc(x.name)}"><span class="rk"><span class="sr">순위 </span>${x.rank}</span><span class="who"><b>${esc(x.name)}</b> ${tag(x.area)}${other(ctx, x.area)}</span>
-    <span class="big">${byDept ? pct(x.score) : `${x.count}/${mine.total}<small>과목 일치</small>`}</span>${byDept ? `<span class="say">${x.score >= 1 ? `${home}${end(ctx.home, "과/와")} 관련 과목 구성이 같아요 (${x.count}개)` : `${home}${end(ctx.home, "과/와")} 공통 과목 ${x.count}개`}</span>` : match(ctx, a, x)}${preview(ctx, x.name)}<span class="go">자세히 보기 <span aria-hidden="true">→</span></span></button></li>`;
+    <span class="big">${byDept ? pct(x.score) : `${ratio(a, x)}<small>과목 일치</small>`}</span>${byDept ? `<span class="say">${x.score >= 1 ? `${home}${end(ctx.home, "과/와")} 관련 과목 구성이 같아요 (${x.count}개)` : `${home}${end(ctx.home, "과/와")} 공통 과목 ${x.count}개`}</span>` : match(ctx, a, x, news.cut.have.length)}${preview(ctx, x.name, news)}<span class="go">자세히 보기 <span aria-hidden="true">→</span></span></button></li>`;
 }
 
 // ---------- 결과보다 먼저 보여 줄 것 ----------
@@ -116,17 +120,20 @@ function basis(ctx, a) {
 function homeCard(ctx, a) {
   const { home, total } = a.mine;
   if (a.byDept || !home || !total) return "";
-  return `<div class="homecard" style="--a:${tint(home.area)}"><div class="who"><small>현재 희망 학과</small><b>${esc(home.name)}</b> ${tag(home.area)}</div><span class="big">${home.count}/${total}<small>과목 일치</small></span><p>${home.count ? `관련 과목 ${home.size}개 중 ${home.count}개를 골랐어요. 겹치는 정도는 ${ctx.index.n}개 학과 가운데 ${home.at}위예요.` : "고른 과목 가운데 이 학과의 관련 과목이 없어요."}</p><button type="button" class="btn small" data-career="${esc(home.name)}" data-f="home">자세히 보기</button></div>`;
+  const left = count(called(a, a.fair(home.name).shut), 2), have = compareItems(ctx.index, home.name, "", Object.values(ctx.held).flat()).have.length;
+  const say = [!home.count ? "고른 과목 가운데 이 학과의 관련 과목이 없어요." : home.count === total ? `${ctx.also.fixed || ctx.also.auto ? "견준" : "직접 선택한"} ${total}과목이 ${total > 1 ? "모두 " : ""}관련돼요.` : `분석한 ${total}과목 중 ${home.count}과목이 관련 과목이에요.`,
+    left && `${esc(left)}${end(left, "은/는")} 대신 고를 관련 과목이 없어서 세지 않았어요.`, `내 계획 전체로는 관련 과목 ${home.size}개 중 ${have}개를 들어요.`, home.count && `많이 겹치는 순으로는 ${ctx.index.n}개 학과 가운데 ${home.at}위예요.`].filter(Boolean).join(" ");
+  return `<div class="homecard" style="--a:${tint(home.area)}"><div class="who"><small>현재 희망 학과</small><b>${esc(home.name)}</b> ${tag(home.area)}</div><span class="big">${ratio(a, home)}<small>과목 일치</small></span><p>${say}</p><button type="button" class="btn small" data-career="${esc(home.name)}" data-f="home">자세히 보기</button></div>`;
 }
 
 // ---------- 더 찾아보기 ----------
-const line = (a, x) => (a.byDept ? pct(x.score) : `${x.count}/${a.mine.total}`);
+const line = (a, x) => (a.byDept ? pct(x.score) : ratio(a, x));
 /** 짧은 목록의 숫자가 무엇인지는 줄마다 적지 않고 위에 한 번만 적습니다 */
-const legendOf = (ctx, a) => `동그라미 안은 전체 학과에서의 순위, 오른쪽은 ${a.byDept ? `${esc(ctx.home)}${end(ctx.home, "과/와")} 과목 유사도` : "고른 과목 중 관련된 과목 수"}예요.`;
+const legendOf = (ctx, a) => `동그라미 안은 전체 학과에서의 순위, 오른쪽은 ${a.byDept ? `${esc(ctx.home)}${end(ctx.home, "과/와")} 과목 유사도` : a.grouped ? "관련 과목을 고를 수 있던 자리 가운데 고른 수" : "고른 과목 중 관련된 과목 수"}예요.`;
 const small = (a, x) => `<li style="--a:${tint(x.area)}"><button type="button" data-career="${esc(x.name)}" data-f="more|${esc(x.name)}"><span class="rk"><span class="sr">순위 </span>${x.rank}</span><b>${esc(x.name)}</b>${tag(x.area)}<span class="big">${line(a, x)}</span></button></li>`;
 function farther(ctx, a) {
   if (!a.byDept && a.mine.total < FEW) return `<p class="soft farther">과목을 ${FEW}개 이상 고르면 다른 계열에서도 찾아볼 수 있어요.</p>`; // 적게 고르면 거의 모든 학과가 절반 넘게 겹칩니다
-  const area = ctx.home ? ctx.index.byName.get(ctx.home)?.area : "", groups = elsewhere(a.all, { area, shown: a.rows.map((x) => x.name), score: a.score }), what = a.byDept ? "유사도가 50% 이상인" : "고른 과목의 절반 이상이 겹치는";
+  const area = ctx.home ? ctx.index.byName.get(ctx.home)?.area : "", groups = elsewhere(a.all, { area, shown: a.rows.map((x) => x.name), ...(a.byDept && { score: a.score }) }), what = a.byDept ? "유사도가 50% 이상인" : `분석한 ${a.mine.total}과목의 절반 이상이 겹치는`;
   return `<div class="farther"><h3>${area ? "다른 계열에서 찾아보기" : "계열마다 더 찾아보기"}</h3>${groups.length ? `<p class="soft">위 목록에 없는 학과 가운데 ${what} 곳을 계열마다 두 곳까지 골랐어요. ${legendOf(ctx, a)}</p><ul class="mores">${groups.flatMap((g) => g.rows).map((x) => small(a, x)).join("")}</ul>` : `<p class="soft">위 목록 밖에는 ${what} ${area ? "다른 계열 " : ""}학과가 없어요.</p>`}</div>`;
 }
 /** 전체 학과 목록. 펼쳤을 때만 그립니다 */
@@ -140,12 +147,12 @@ function how(ctx, a) {
   const { index, home } = ctx, { mine, byDept, rows } = a, f = (x) => (Math.round(x * 100) / 100).toFixed(2), top = rows[0], add = (list) => list.reduce((x, c) => x + index.idf.get(c), 0), often = [...index.df].sort((x, y) => y[1] - x[1])[0][0], seldom = top?.shared[0];
   const w = (c) => `${esc(c)}(${index.df.get(c)}개 학과) ${f(index.idf.get(c))}`, p = byDept && top && parts(index, index.byName.get(home).items, index.byName.get(top.name).items);
   const show = !top ? "" : byDept ? `<li>1위 ${esc(top.name)}: 공통 과목의 무게 합 ${f(p.dot)} ÷ √(${esc(home)} ${f(p.a)} × ${esc(top.name)} ${f(p.b)}) = ${pct(top.score)}</li>` : `<li>1위 ${esc(top.name)}: 가중 일치율 ${f(add(top.shared))} ÷ ${f(add(mine.used))} = ${pct(top.share)}, 가중 자카드 ${f(add(top.shared))} ÷ ${f(add(mine.used) + add(index.byName.get(top.name).items) - add(top.shared))} = ${pct(top.jac)}</li>`;
-  const table = byDept || !rows.length ? "" : `<div class="scroll"><table><thead><tr><th>학과</th><th>일치율</th><th>가중 일치율</th><th>가중 자카드</th>${home ? `<th>${esc(home)}${end(home, "과/와")} 유사도</th>` : ""}</tr></thead><tbody>${rows.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.count}/${mine.total}</td><td>${pct(x.share)}</td><td>${pct(x.jac)}</td>${home ? `<td>${pct(x.near)}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
+  const table = byDept || !rows.length ? "" : `<div class="scroll"><table><thead><tr><th>학과</th><th>고른 과목 중</th><th>고를 수 있던 자리 중</th><th>가중 일치율</th><th>가중 자카드</th>${home ? `<th>${esc(home)}${end(home, "과/와")} 유사도</th>` : ""}</tr></thead><tbody>${rows.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.count}/${mine.total}</td><td>${ratio(a, x)}</td><td>${pct(x.share)}</td><td>${pct(x.jac)}</td>${home ? `<td>${pct(x.near)}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
   return `<details class="fold how" data-more="career-how"${ctx.opened.has("career-how") ? " open" : ""}><summary>계산 방법과 자료 출처</summary><ul>
     <li>서울특별시교육청교육연구정보원의 선택 과목 안내서가 학과 ${index.n}개에 적어 둔 관련 과목만 견줬어요. 성적이나 검사 결과는 쓰지 않아요.</li>
     <li>여러 학과에 나오는 과목은 작게, 몇몇 학과에만 나오는 과목은 크게 세요. 과목의 무게 = ln(전체 학과 수 ÷ 그 과목이 나오는 학과 수)이고, ln은 자연로그예요. 예: ${[...new Set([often, seldom].filter(Boolean))].map(w).join(", ")}</li>
     ${byDept ? "<li>과목 유사도: 두 학과에 함께 나오는 과목의 무게 합을, 두 학과의 무게 합을 곱한 값의 제곱근으로 나눠요(√IDF 코사인 유사도). 구성이 같으면 100%, 겹치는 과목이 없으면 0%예요.</li>"
-    : `<li>먼저 겹치는 과목 수를 보고, 같으면 가중 일치율, 그것도 같으면 ${ctx.sort === "near" && home ? "희망 학과와의 유사도, 가중 자카드" : "가중 자카드"} 차례로 견줘요. 점수를 섞어 종합 점수를 만들지 않아요.</li><li>가중 일치율: 고른 과목의 무게 가운데 그 학과와 겹치는 무게예요. 가중 자카드: 고른 과목과 그 학과 관련 과목을 모두 합친 무게 가운데 겹치는 무게예요. 같은 과목이 겹치면 관련 과목이 적은 학과가 앞에 와요.</li>`}
+    : `<li>먼저 겹치는 과목 수를 보고, 같으면 가중 일치율, 그것도 같으면 ${ctx.sort === "near" && home ? "희망 학과와의 유사도, 가중 자카드" : "가중 자카드"} 차례로 견줘요. 점수를 섞어 종합 점수를 만들지 않아요.</li>${a.grouped ? "<li>12/13처럼 적은 숫자: 앞은 겹치는 과목 수, 뒤는 분석한 과목 가운데 그 학과의 관련 과목을 고를 수 있던 자리 수예요. 관련 과목이 아닌 것을 골랐어도 같은 그룹에 아직 담지 않은 관련 과목이 있었으면 세고, 없었으면 세지 않아요. 대신 고를 과목 하나는 한 번만 세요. 순위에는 쓰지 않아요.</li>" : ""}<li>가중 일치율: 고른 과목의 무게 가운데 그 학과와 겹치는 무게예요. 가중 자카드: 고른 과목과 그 학과 관련 과목을 모두 합친 무게 가운데 겹치는 무게예요. 같은 과목이 겹치면 관련 과목이 적은 학과가 앞에 와요.</li>`}
     ${show}<li>점수가 모두 같으면 같은 순위로 두고 가나다순으로 적어요. 제2외국어는 어느 언어든, 몇 개를 고르든 하나로 세요. 1학년 공통 과목은 모두가 배워서 넣지 않아요.</li>
     <li>계산은 이 기기에서만 하고, 고른 과목을 밖으로 보내지 않아요.</li></ul>${table}</details>`;
 }
@@ -158,14 +165,16 @@ export function careerSection(ctx) {
   const near = ctx.sort === "near" && home, tools = byDept || !ctx.offer ? "" : `<div class="tools"><div class="pickone" role="group" aria-label="보는 차례"><button type="button" data-sort="overlap" data-f="sort|overlap" ${on(!near)}>많이 겹치는 순</button><button type="button" data-sort="near" data-f="sort|near" ${on(!!near)}${home ? "" : " disabled"}>${home ? `${us}${end(home, "과/와")} 가까운 순` : "희망 학과와 가까운 순"}</button></div>
       <div class="terms with"><span>함께 셀 과목</span><div>${[["fixed", "학교가 정한 과목"], ["auto", "추천으로 담은 과목"]].map(([k, text]) => `<button type="button" data-with="${k}" data-f="with|${k}" ${on(!!(ctx.also[k] && held[k].length))}${held[k].length ? "" : " disabled"}><i aria-hidden="true">✓</i>${text} ${held[k].length}</button>`).join("")}</div></div>${home ? "" : `<p class="soft">희망 학과를 고르면 그 학과와 가까운 순으로도 볼 수 있어요.</p>`}</div>`;
   const none = byDept ? (home ? "이 학과와 관련 과목이 겹치는 학과가 없어요." : "희망 학과를 고르면 볼 수 있어요. 아직 정하지 못했으면 \"내 선택 과목 기준\"으로 찾아보세요.") : !ctx.offer ? "학교를 고르고 과목을 담으면 볼 수 있어요." : mine.unknown.length + mine.unrelated.length ? "고른 과목이 모두 분석에서 빠져서 견줄 수 없어요. 다른 과목도 담아 보세요." : `직접 선택한 과목이 아직 없어요. 과목 계획에서 과목을 담으면 볼 수 있어요.${held.auto.length || held.fixed.length ? " 위에서 함께 셀 과목을 켜도 볼 수 있어요." : ""}`;
-  const score = a.score, say = (x) => (byDept ? [pct(x.score), `공통 ${x.count}과목`] : [`${x.count}/${mine.total}`, "과목 일치"]), hub = byDept ? [{ text: "현재 희망 학과" }, { text: home, big: 25 }, { text: `관련 과목 ${ctx.index.byName.get(home)?.items.length}개` }] : [{ text: "내 선택 과목", big: 21 }, { text: `${mine.total}개`, big: 33 }];
+  const score = a.score, say = (x) => (byDept ? [pct(x.score), `공통 ${x.count}과목`] : [ratio(a, x), "과목 일치"]), hub = byDept ? [{ text: "현재 희망 학과" }, { text: home, big: 25 }, { text: `관련 과목 ${ctx.index.byName.get(home)?.items.length}개` }] : [{ text: "내 선택 과목", big: 21 }, { text: `${mine.total}개`, big: 33 }];
   const graph = (size) => radial(rows, hub, { say, score, size }), present = Object.keys(AREAS).filter((x) => rows.some((r) => r.area === x));
-  const legend = `<div class="legend2"><p>${byDept ? "선이 굵을수록 두 학과의 관련 과목 구성이 많이 겹쳐요." : "선이 굵을수록 내가 고른 과목이 많이 포함돼요."} ${[0.25, 0.5, 1].map((x) => `<span class="thick"><i style="height:${thick(x)}px"></i>${x * 100}%</span>`).join("")}</p><p>동그라미 안의 숫자는 순위예요. 1위부터 시계 방향으로 놓았고, 거리와 방향에는 다른 뜻이 없어요. 색은 계열이에요. ${present.map((x) => tag(x)).join("")}</p></div>`;
+  const legend = !rows.length ? "" : `<div class="legend2"><p>${byDept ? "선이 굵을수록 두 학과의 관련 과목 구성이 많이 겹쳐요." : a.grouped ? "앞의 숫자가 뒤의 숫자에 가까울수록 선이 굵어요." : "선이 굵을수록 내가 고른 과목이 많이 포함돼요."} ${[0.25, 0.5, 1].map((x) => `<span class="thick"><i style="height:${thick(x)}px"></i>${x * 100}%</span>`).join("")}</p><p>동그라미 안의 숫자는 순위예요. 1위부터 시계 방향으로 놓았고, 거리와 방향에는 다른 뜻이 없어요. 색은 계열이에요. ${present.map((x) => tag(x)).join("")}</p></div>`;
+  // 숫자의 뜻. 노선도를 그리지 않는 좁은 화면에서도 보이도록 범례와 따로 둡니다. 두 숫자가 다른 학과를 예로 듭니다
+  const one = rows.find((x) => x.count < a.fair(x.name).room) || rows[0], unit = !one || byDept || !a.grouped ? "" : `<p class="unit"><b>${ratio(a, one)}</b> 관련 과목을 고를 수 있던 ${a.fair(one.name).room}자리${ctx.also.fixed ? "(학교가 정한 관련 과목 포함)" : ""} 중 ${one.count}자리에서 골랐다는 뜻이에요. 대신 고를 관련 과목이 없던 과목은 세지 않아서 뒤의 숫자는 학과마다 달라요.${a.unsure ? " 선택 그룹을 모르는 과목은 모두 셌어요." : ""}</p>`;
   const more = !a.more.length ? "" : `<p class="soft tie">${rows.at(-1).rank}위와 점수가 같은 학과가 ${a.more.length}곳 더 있어요: ${a.more.slice(0, 8).map((n) => `<button type="button" class="link" data-career="${esc(n)}" data-f="tie|${esc(n)}">${esc(n)}</button>`).join(", ")}${a.more.length > 8 ? " 등. 아래 전체 학과에서 모두 볼 수 있어요." : ""}</p>`;
   const all = !rows.length ? "" : `<details class="fold" data-more="career-all" id="career-all"${ctx.opened.has("career-all") ? " open" : ""}><summary>전체 학과 결과 보기 <small>${a.all.length}곳</small></summary><div class="inside">${ctx.opened.has("career-all") ? everyDept(ctx, a) : ""}</div></details>`;
   return `<section id="sec-career"><div class="sec-head"><div><h2>다른 진로도 알아보기</h2><p>지금까지 고른 과목을 살려서 생각해 볼 수 있는 학과를 찾아요. 과목만 견준 결과라, 어떤 학과가 나에게 맞는지는 알려 주지 못해요.</p></div></div>
     <div class="tabs big">${tabs}</div>${tools}${byDept || !ctx.offer ? "" : basis(ctx, a)}${!rows.length ? `<p class="none">${none}</p>` : `${homeCard(ctx, a)}
-    <div class="graph">${graph("wide")}${graph("mid")}${graph("mini")}${rows.length > 4 ? `<p class="mini soft">노선도에는 앞의 4곳만 그렸어요. 아래 목록에 ${rows.length}곳이 있어요.</p>` : ""}</div>${legend}
+    <div class="graph">${graph("wide")}${graph("mid")}${graph("mini")}${rows.length > 4 ? `<p class="mini soft">노선도에는 앞의 4곳만 그렸어요. 아래 목록에 ${rows.length}곳이 있어요.</p>` : ""}</div>${legend}${unit}
     <ol class="near" style="--rows:${Math.ceil(rows.length / 2)}">${rows.map((x) => card(ctx, a, x)).join("")}</ol>${more}${farther(ctx, a)}${all}`}${how(ctx, a)}</section>`;
 }
 
@@ -178,7 +187,7 @@ export function careerDialog(ctx, name, folds = new Map()) {
   const { index, home, offer, held, model } = ctx, me = index.byName.get(name), rival = home && home !== name ? home : "", { cut, news, rest } = fresh(ctx, name), mine = byPicks(index, picksOf(held, ctx.also), { dept: home, sort: ctx.sort });
   const hit = [mine.home, ...mine.all].find((x) => x?.name === name), like = rival && nearest(index, rival, { k: 0 }).all.find((x) => x.name === name), has = new Set(cut.have);
   const link = (n, text = n) => (offer && model.byName.has(n) ? `<button type="button" class="link" data-info="${esc(n)}" data-from="${esc(name)}">${esc(text)}</button>` : esc(text)), called = (c, among) => (LANGUAGE.includes(c) ? `${esc(c)}${among.length ? ` (${among.map((n) => link(n)).join(", ")})` : ""}` : link(c));
-  const facts = [rival && [like ? pct(like.score) : "0%", `${esc(rival)}${end(rival, "과/와")} 과목 유사도`], mine.total && [`${hit?.count || 0}/${mine.total}`, ctx.also.fixed || ctx.also.auto ? "견준 과목 일치" : "선택 과목 일치"], [`${news.length}개`, rival ? "새 관련 과목" : "더 알아볼 관련 과목"]].filter(Boolean);
+  const facts = [rival && [like ? pct(like.score) : "0%", `${esc(rival)}${end(rival, "과/와")} 과목 유사도`], mine.total && [ratio({ fair: () => chances(index, mine, ctx).split(me.set) }, { name, count: hit?.count || 0 }), ctx.also.fixed || ctx.also.auto ? "견준 과목 일치" : "선택 과목 일치"], [`${news.length}개`, rival ? "새 관련 과목" : "더 알아볼 관련 과목"]].filter(Boolean);
   // 과목마다: 고를 수 있는 학기와 그룹(계획), 그리고 담을 때 꼭 알아야 할 것
   const told = new Set(), later = new Set(), lost = [], group = (p) => `${TERM_LABEL[p.t]} ${groupName(model, ctx.rules[p.t], p.g)}`;
   const look = (x, inline) => {

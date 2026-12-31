@@ -1293,6 +1293,9 @@ async function start() {
   model = E.createModel(ref, schools);
   targets = E.allTargets(ref);
   careers = C.careerIndex(ref);
+  // 바로가기의 자리. index.html에 두면 예전 index.html과 섞였을 때 앱이 멈추므로 여기서 만듭니다
+  $("#result").insertAdjacentHTML("beforebegin", `<nav class="jumps" id="jumps" aria-label="화면 바로가기" hidden></nav>`);
+  $("#c-dept").insertAdjacentHTML("afterend", `<button type="button" class="link hint" id="go-career" data-go="sec-career" hidden>다른 진로도 알아보기</button>`);
   combos();
   const shared = () => (location.hash.startsWith("#g=") ? location.hash.slice(3) : "");
   const address = shared() || !location.hash.includes("=") ? "" : location.hash.slice(1);
